@@ -1,0 +1,45 @@
+{
+  "name": "dsh-dev-worker-mesh",
+  "version": "0.1.2",
+  "private": true,
+  "description": "dsh-dev-worker-mesh：单端口节点任务服务、通用任务本机优先执行与自动节点转发、接收任务可见、文件回传与节点配置。",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "README.md",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "engines": {
+    "dsh": ">=0.3.0-rc.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:workflow": "node --test tools/workflow/*.test.mjs",
+    "verify:workflow": "node tools/workflow/verify-workflow.mjs",
+    "workstreams:index": "node tools/workflow/verify-workflow.mjs --write-index",
+    "verify": "npm run verify:workflow && npm run test:workflow && npm test"
+  }
+}

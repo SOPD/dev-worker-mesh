@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-dev-worker-mesh
+      name: 'dsh-dev-worker-mesh'
+      config: {}

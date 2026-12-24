@@ -1,0 +1,17 @@
+node_modules/
+coverage/
+.tmp/
+test-out.txt
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*
+
+# 打包与构建产物
+dist/
+*.tgz
+*.zip
+
+# 本地代理技能副本
+.agents/

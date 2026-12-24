@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "dsh-dev-worker-mesh",
+    "description": "单端口节点任务服务、UUID 任务文件区、通用任务本机优先与自动节点转发、接收任务可见、动态直连节点、多跳任务邀请与直连回源；节点配置。",
+    "detail": "docs/DETAIL.md"
+  }
+}

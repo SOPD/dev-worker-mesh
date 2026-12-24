@@ -1,0 +1,184 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createServer } from 'node:http'
+import { randomBytes } from 'node:crypto'
+import { NodeService } from '../lib/node-service.mjs'
+import { NodeRequestRouter, nodeRequestErrorResponse } from '../lib/node-http.mjs'
+import { TaskCenter } from '../lib/task-center.mjs'
+import { createNodeTaskToolDefinitions } from '../lib/node-tools.mjs'
+import { LINK_TOKEN_REF } from '../lib/node-configuration.mjs'
+
+function memorySecrets() {
+  const values = new Map()
+  return { values, get: async ref => values.get(ref), set: async (ref, value) => { values.set(ref, value) }, remove: async ref => { values.delete(ref) } }
+}
+
+function cannotHandle(message = '当前节点无法完成该任务') {
+  return Object.assign(new Error(message), { code: 'WORK_CANNOT_HANDLE' })
+}
+
+async function startNode(t, name) {
+  const temp = await mkdtemp(join(tmpdir(), 'dsh-work-routing-' + name + '-'))
+  t.after(() => rm(temp, { recursive: true, force: true }))
+  const secrets = memorySecrets()
+  const linkToken = randomBytes(32).toString('base64url')
+  await secrets.set(LINK_TOKEN_REF, linkToken)
+  const node = new NodeService({
+    rootDir: join(temp, 'node'),
+    defaultConfig: {
+      enabled: true, host: '127.0.0.1', port: 0,
+      offerTtlMs: 1200, taskDeadlineMs: 15000, maxHops: 2,
+      acceptWorkflows: ['probe', 'work'],
+    },
+    logger: { info() {}, warn() {} },
+    secretStore: secrets,
+  })
+  await node.init()
+  const router = new NodeRequestRouter({ nodeService: node, canAccessHuman: async () => true })
+  const server = createServer((req, res) => {
+    router.handle(req, res).then(handled => {
+      if (!handled && !res.headersSent) { res.statusCode = 404; res.end('not found') }
+    }).catch(error => {
+      if (!res.headersSent) {
+        const mapped = nodeRequestErrorResponse(error)
+        res.statusCode = mapped.status
+        res.setHeader('content-type', 'application/json; charset=utf-8')
+        res.end(JSON.stringify({ ok: false, error: { code: mapped.code, message: mapped.message } }))
+      } else res.end()
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + server.address().port
+  node.setPublicBaseUrl(base)
+  t.after(() => new Promise(resolve => { server.closeAllConnections?.(); server.close(resolve) }))
+  return { node, base, temp, secrets, linkToken }
+}
+
+test('TC-1 通用任务不再要求 mode 或 workflow：本机执行器直接完成', async t => {
+  const a = await startNode(t, 'a')
+  const calls = []
+  a.node.workRunner = async work => {
+    calls.push(work)
+    return { summary: '本机检查完成', artifacts: [] }
+  }
+  const created = await a.node.createTask({ title: '检查风控代码', description: '检查风控仓库中的登录逻辑' })
+  assert.equal(created.workflow, 'work')
+  assert.equal(created.mode, 'local')
+  const task = await a.node.waitForTask(created.taskId)
+  assert.equal(task.status, 'succeeded')
+  assert.equal(task.result.summary, '本机检查完成')
+  assert.equal(task.attempt, null)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].title, '检查风控代码')
+  assert.ok(calls[0].workspaceDir.endsWith(join(created.taskId, 'workspace')))
+  assert.ok(calls[0].deliverablesDir.endsWith(join(created.taskId, 'workspace', 'deliverables')))
+})
+
+test('TC-2 本机做不了时自动转发；接收节点任务中心可见并回传产物', async t => {
+  const a = await startNode(t, 'source')
+  const b = await startNode(t, 'linux')
+  a.node.workResourcesProvider = () => [{ id: 'repo-1', name: '风控仓库', kind: 'git', locator: 'http://git.example/risk.git' }]
+  b.node.workResourcesProvider = () => [{ id: 'repo-2', name: 'Linux 本地镜像', kind: 'git', locator: 'http://git.example/linux-mirror.git' }]
+  a.node.workRunner = async () => { throw cannotHandle('源节点没有 Linux 打包环境') }
+  let received = null
+  b.node.workRunner = async work => {
+    received = work
+    await mkdir(work.deliverablesDir, { recursive: true })
+    const file = join(work.deliverablesDir, '风控客户端-linux.tar.gz')
+    await writeFile(file, 'fake-linux-package-bytes')
+    return { summary: 'Linux 客户端打包完成', artifacts: [{ path: file, name: '风控客户端-linux.tar.gz', mediaType: 'application/gzip' }] }
+  }
+  await a.node.addPeer(b.base, b.linkToken)
+
+  const created = await a.node.createTask({ title: '打包 Linux 版风控客户端', description: '打包 Linux 版风控客户端并回传产物' })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 10000 })
+  assert.equal(task.status, 'succeeded')
+  assert.equal(task.mode, 'network')
+  assert.equal(task.result.summary, 'Linux 客户端打包完成')
+  assert.equal(task.attempt.grantedNodeId, b.node.nodeId)
+  assert.equal(received.title, '打包 Linux 版风控客户端')
+  assert.deepEqual(received.resources.map(item => item.locator), ['http://git.example/risk.git', 'http://git.example/linux-mirror.git'])
+  const artifact = task.files.find(file => file.role === 'output')
+  assert.ok(artifact)
+  assert.equal(artifact.name, '风控客户端-linux.tar.gz')
+  const bytes = Buffer.from(await (await fetch(a.base + '/tasks/' + task.taskId + '/files/' + artifact.fileId)).arrayBuffer())
+  assert.equal(bytes.toString(), 'fake-linux-package-bytes')
+
+  const receivedView = (await b.node.listTasks()).find(item => item.taskId === task.taskId)
+  assert.ok(receivedView, '接收节点任务列表必须包含收到的远端任务')
+  assert.equal(receivedView.origin, 'remote')
+  assert.equal(receivedView.title, '打包 Linux 版风控客户端')
+  assert.equal(receivedView.status, 'succeeded')
+  assert.equal(receivedView.sourceNodeId, a.node.nodeId)
+  assert.equal(receivedView.result.summary, 'Linux 客户端打包完成')
+  assert.equal(receivedView.mode, 'remote')
+  assert.equal(receivedView.files.length, 1)
+  assert.equal(receivedView.files[0].name, '风控客户端-linux.tar.gz')
+  assert.equal(receivedView.files[0].nodeDownloadUrl, undefined)
+  const receivedBytes = Buffer.from(await (await fetch(b.base + '/tasks/' + task.taskId + '/files/' + receivedView.files[0].fileId)).arrayBuffer())
+  assert.equal(receivedBytes.toString(), 'fake-linux-package-bytes')
+  assert.equal(b.node.getTask(task.taskId).origin, 'remote')
+
+  const center = new TaskCenter({ nodeService: b.node })
+  const list = await center.list({})
+  const card = list.tasks.find(item => item.id === task.taskId)
+  assert.ok(card, '接收节点任务中心必须输出接收的远端任务')
+  assert.equal(card.origin, 'remote')
+  assert.equal(card.originLabel, '接收的远端任务')
+  assert.equal(card.sourceLabel.includes('节点'), true)
+  const detail = await center.get(task.taskId)
+  assert.equal(detail.origin, 'remote')
+  assert.equal(detail.sourceNodeId, a.node.nodeId)
+  assert.equal(detail.title, '打包 Linux 版风控客户端')
+  assert.equal(detail.files.length, 1)
+  assert.equal(detail.files[0].name, '风控客户端-linux.tar.gz')
+
+  const restarted = new NodeService({ rootDir: b.node.rootDir, secretStore: b.secrets, logger: { info() {}, warn() {} } })
+  await restarted.init()
+  assert.ok((await restarted.listTasks()).some(item => item.taskId === task.taskId && item.origin === 'remote'))
+})
+
+test('TC-3 本机可以完成时不向节点广播，也不产生远端任务', async t => {
+  const a = await startNode(t, 'local-ok')
+  const b = await startNode(t, 'peer-idle')
+  a.node.workRunner = async () => ({ summary: '源节点已经完成', artifacts: [] })
+  let peerCalls = 0
+  b.node.workRunner = async () => { peerCalls++; return { summary: '不应执行', artifacts: [] } }
+  await a.node.addPeer(b.base, b.linkToken)
+  const created = await a.node.createTask({ title: '检查风险前端', description: '检查前端页面问题' })
+  const task = await a.node.waitForTask(created.taskId)
+  assert.equal(task.status, 'succeeded')
+  assert.equal(task.result.summary, '源节点已经完成')
+  assert.equal(peerCalls, 0)
+  assert.equal((await b.node.listTasks()).some(item => item.taskId === task.taskId), false)
+})
+
+test('TC-4 本机失败且没有候选接单时保持失败，不伪造成功', async t => {
+  const a = await startNode(t, 'alone')
+  a.node.workRunner = async () => { throw cannotHandle() }
+  const created = await a.node.createTask({ title: '孤立打包', description: '打包 Linux 版客户端', offerTtlMs: 200 })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 5000 })
+  assert.equal(task.status, 'failed')
+  assert.equal(task.error.code, 'NO_CANDIDATE_CONNECTED')
+  assert.equal(task.result, null)
+})
+
+test('TC-5 通用任务工具不再把 mode 或工作流类型列为输入', async t => {
+  const a = await startNode(t, 'tool')
+  a.node.workRunner = async () => ({ summary: '工具提交完成', artifacts: [] })
+  const tools = createNodeTaskToolDefinitions(a.node)
+  const submit = tools.find(item => item.name === 'dev_worker_task_submit')
+  assert.ok(submit)
+  assert.equal(submit.parameters.properties.mode, undefined)
+  assert.equal(submit.parameters.properties.workflowId, undefined)
+  assert.equal(submit.parameters.properties.workflow, undefined)
+  assert.equal(submit.parameters.required.includes('workflow'), false)
+  const result = await submit.execute({ title: '检查组件', description: '检查风控仓库组件' }, {})
+  assert.equal(result.ok, true)
+  const task = await a.node.waitForTask(result.taskId)
+  assert.equal(task.status, 'succeeded')
+  assert.equal(task.result.summary, '工具提交完成')
+})

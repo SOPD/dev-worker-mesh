@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "dsh-dev-worker-mesh",
+    "description": "Single-port node task service, UUID task files, local-first generic work with automatic peer forwarding, received-task visibility, dynamic direct peers, multi-hop task invitations and node configuration.",
+    "detail": "docs/DETAIL.md"
+  }
+}
