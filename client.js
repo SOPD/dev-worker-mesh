@@ -188,27 +188,38 @@ window.__ModuleLoader__.load({
       return urls.filter((item, index) => urls.indexOf(item) === index)
     }
 
+    // 定稿品牌图标几何（与 icon.svg、任务中心 brand-mark 共享同一拓扑）。
+    const DWM_ICON_NODES = [
+      [15.46, 8.41, 2.45],
+      [5.46, 16.79, 2.46],
+      [22.93, 17.07, 2.47],
+      [30.53, 19.01, 2.47],
+      [15.69, 27.52, 2.53],
+    ]
+    const DWM_ICON_EDGES = [
+      [0, 1], [0, 2], [1, 4], [2, 4], [2, 3], [4, 3],
+    ]
+
     function DevWorkerMeshIcon({ size = 16 }) {
       const edge = Number(size) || 16
       return h('svg', {
         width: edge,
         height: edge,
-        viewBox: '0 0 24 24',
+        viewBox: '0 0 36 36',
         fill: 'none',
-        stroke: 'currentColor',
-        strokeWidth: 1.8,
-        strokeLinecap: 'round',
-        strokeLinejoin: 'round',
         'aria-hidden': 'true',
         focusable: 'false',
       },
-        h('rect', { x: 4, y: 7, width: 16, height: 12, rx: 3 }),
-        h('path', { d: 'M12 7V4' }),
-        h('circle', { cx: 12, cy: 3, r: 1, fill: 'currentColor', stroke: 'none' }),
-        h('circle', { cx: 9, cy: 12.5, r: 1, fill: 'currentColor', stroke: 'none' }),
-        h('circle', { cx: 15, cy: 12.5, r: 1, fill: 'currentColor', stroke: 'none' }),
-        h('path', { d: 'M9 16h6' }),
-        h('path', { d: 'M2 11v4M22 11v4' }),
+        h('g', { stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' },
+          DWM_ICON_EDGES.map(([a, b]) => h('line', {
+            key: `dwm-edge-${a}-${b}`,
+            x1: DWM_ICON_NODES[a][0], y1: DWM_ICON_NODES[a][1],
+            x2: DWM_ICON_NODES[b][0], y2: DWM_ICON_NODES[b][1],
+          })),
+        ),
+        h('g', { fill: 'currentColor' },
+          DWM_ICON_NODES.map(([cx, cy, r], index) => h('circle', { key: `dwm-node-${index}`, cx, cy, r })),
+        ),
       )
     }
 
@@ -981,6 +992,11 @@ window.__ModuleLoader__.load({
           order: 30,
           label: () => 'dsh-dev-worker-mesh',
         }, View))
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: 'dsh-dev-worker-mesh',
+          order: 30,
+        }, DevWorkerMeshIcon))
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
           id: PANEL_ID,

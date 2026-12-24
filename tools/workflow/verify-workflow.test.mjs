@@ -55,7 +55,7 @@ updatedAt: 2026-12-22
 test('当前仓库工作流与需求索引完整且通过校验', () => {
   const result = validateWorkflow(ROOT)
   assert.deepEqual(result.errors, [])
-  assert.equal(result.workstreams, 6)
+  assert.equal(result.workstreams, 7)
   assert.ok(result.requirements >= 8)
 })
 

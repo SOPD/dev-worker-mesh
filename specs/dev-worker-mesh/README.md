@@ -9,7 +9,7 @@
 - 可选的高级工作流定义与授权校验（独立“工作流配置”页签，不再是普通任务的前置或普通任务表单选项）；
 - 统一任务中心、网页任务查看与文件下载。
 
-设计说明见 [docs/DESIGN.md](../../docs/DESIGN.md)，专项交接见 [WS-001](../../workstreams/WS-001-mesh-networking-多节点组网与调度/README.md)、[WS-002](../../workstreams/WS-002-unified-task-center-统一任务中心/README.md)、[WS-003](../../workstreams/WS-003-node-workflow-configuration-节点与工作流配置/README.md)、[WS-004](../../workstreams/WS-004-remove-legacy-repair-pipeline-删除旧修复流水线/README.md)、[WS-005](../../workstreams/WS-005-node-link-credentials-节点关联与任务临时凭据/README.md) 与 [WS-006](../../workstreams/WS-006-simple-auto-work-tasks-无类型自动任务/README.md)。
+设计说明见 [docs/DESIGN.md](../../docs/DESIGN.md)，专项交接见 [WS-001](../../workstreams/WS-001-mesh-networking-多节点组网与调度/README.md)、[WS-002](../../workstreams/WS-002-unified-task-center-统一任务中心/README.md)、[WS-003](../../workstreams/WS-003-node-workflow-configuration-节点与工作流配置/README.md)、[WS-004](../../workstreams/WS-004-remove-legacy-repair-pipeline-删除旧修复流水线/README.md)、[WS-005](../../workstreams/WS-005-node-link-credentials-节点关联与任务临时凭据/README.md)、[WS-006](../../workstreams/WS-006-simple-auto-work-tasks-无类型自动任务/README.md) 与 [WS-008](../../workstreams/WS-008-unified-node-graph-icon-节点拓扑品牌图标统一/README.md)。
 
 ## 需求索引
 
@@ -23,6 +23,7 @@
 | REQ-20261223-006 | standard | implementing | 删除旧修复流水线及其不兼容运行数据 |
 | REQ-20261223-007 | standard | verified | 节点互联口令、节点关联与任务级临时凭据 |
 | REQ-20261224-008 | standard | implementing | 无类型通用任务：本机优先执行、自动转发、接收任务可见与产物回传 |
+| REQ-20261224-010 | light | implementing | 统一插件与任务中心的节点拓扑品牌图标 |
 
 ## 领域边界
 
