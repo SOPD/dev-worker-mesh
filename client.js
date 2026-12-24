@@ -86,6 +86,7 @@ window.__ModuleLoader__.load({
       .bp-banner{border-radius:9px;padding:9px 12px;margin-bottom:12px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);}
       .bp-banner.err{color:var(--dsw-alias-state-error-primary);border-color:currentColor;}
       .bp-banner.ok{color:var(--dsw-alias-state-success-primary);border-color:currentColor;}
+      .bp-banner.warn{color:var(--dsw-alias-state-warn-primary);border-color:currentColor;}
       .bp-kv{display:grid;grid-template-columns:104px minmax(0,1fr);gap:4px 10px;font-size:13px;}
       .bp-kv dt{color:var(--dsw-alias-label-secondary);}
       .bp-kv dd{margin:0;word-break:break-all;}
@@ -488,6 +489,52 @@ window.__ModuleLoader__.load({
       )
     }
 
+    const WRITE_VERIFICATION_ACTIONS = {
+      git: ['edit_workspace', 'commit_local'],
+      svn: ['edit_workspace', 'commit_local'],
+      local: ['edit_workspace'],
+      zentao: [],
+    }
+    const VERIFIABLE_ACTIONS_FALLBACK = ['edit_workspace', 'commit_local']
+    const resourceNeedsWriteConfirm = resource => {
+      const allowed = WRITE_VERIFICATION_ACTIONS[resource?.kind] || VERIFIABLE_ACTIONS_FALLBACK
+      return (resource?.ceiling || []).some(item => allowed.includes(item?.action))
+    }
+    const resourcesNeedWriteConfirm = resources => (resources || []).some(resource => resourceNeedsWriteConfirm(resource))
+    const WRITE_CONFIRM_WARNING = '本次自检包含可真实验证的写入能力。自检会真实执行这些已声明的写入能力：在隔离工作区中修改文件、执行本地提交或 SVN 提交；' +
+      '这可能产生不可回滚的提交与变更，SVN 提交会进入仓库历史，即使删除内容历史记录仍会保留。' +
+      '自检完成后会尽力回滚/清理；无法回滚时会报告发生了什么和残留位置，需要手动处理。确定继续吗？'
+    const confirmWriteActions = () => {
+      if (typeof window === 'undefined' || typeof window.confirm !== 'function') return true
+      return window.confirm(WRITE_CONFIRM_WARNING)
+    }
+
+    function ResourceVerification({ verification, actions }) {
+      if (!verification) return null
+      const rollback = verification.rollback
+      const rollbackTone = rollback ? (rollback.status === 'failed' ? 'bad' : rollback.status === 'residue' ? 'warn' : 'ok') : ''
+      const rollbackLabel = { clean: '已回滚/清理', residue: '回滚后有残留', failed: '回滚/清理失败' }
+      return h('div', { style: { marginTop: '8px' } },
+        (verification.actions || []).length ? h('div', null,
+          h('div', { className: 'bp-hint' }, '写入能力真实验证：'),
+          verification.actions.map((item, index) => h('div', { key: index, className: 'bp-banner ' + (item.ok ? 'ok' : 'err'), style: { margin: '4px 0 0', padding: '6px 10px' } },
+            h('strong', null, actions?.[item.action]?.label || item.action),
+            item.ok ? ' · 已验证' : ' · 未通过',
+            item.message ? '：' + item.message : '',
+          )),
+        ) : null,
+        rollback ? h('div', { className: 'bp-banner ' + (rollback.status === 'failed' ? 'err' : rollback.status === 'residue' ? 'warn' : 'ok'), style: { margin: '8px 0 0', padding: '6px 10px' } },
+          h(Badge, { tone: rollbackTone }, rollbackLabel[rollback.status] || rollback.status),
+          rollback.summary ? h('span', { style: { marginLeft: '8px' } }, rollback.summary) : null,
+          (rollback.items || []).map((item, index) => h('div', { key: index, style: { marginTop: '4px' } },
+            (item.action ? (actions?.[item.action]?.label || item.action) + ' · ' : '') + (item.message || ''),
+            item.location ? h('div', { className: 'bp-hint', style: { wordBreak: 'break-all' } }, '位置：' + item.location) : null,
+            item.manualActionRequired === true ? h('strong', { style: { color: 'var(--dsw-alias-state-error-primary)' } }, '需要手动处理') : null,
+          )),
+        ) : null,
+      )
+    }
+
     function NodeConfigurationPanel({ notify, setError }) {
       const [view, setView] = useState(null)
       const [draft, setDraft] = useState(null)
@@ -525,10 +572,12 @@ window.__ModuleLoader__.load({
         setView(result); setDraft(clone(result.desired)); return result
       }
       const saveAndCheck = async () => {
+        const needsWriteConfirm = resourcesNeedWriteConfirm(draft.resources)
+        if (needsWriteConfirm && !confirmWriteActions()) return
         setError(''); setBusy(true)
         try {
           await saveDraft()
-          const check = await rpc('nodeConfiguration.check')
+          const check = await rpc('nodeConfiguration.check', needsWriteConfirm ? { confirmWriteActions: true } : {})
           const current = await rpc('nodeConfiguration.get')
           setView(current); setDraft(clone(current.desired))
           notify(check.canStart ? (check.ok ? '当前配置自检通过，可以应用。' : '配置可以应用，但指定模型等部分不可用，请查看自检结果。') : '自检未通过，节点不能应用并接收任务。')
@@ -548,10 +597,15 @@ window.__ModuleLoader__.load({
           ? [...target.ceiling.filter(item => item.action !== action), { action, scope: {} }]
           : target.ceiling.filter(item => item.action !== action)
       })
-      const checkForResource = id => act(async () => {
-        await rpc('nodeConfiguration.resource.check', { resourceId: id })
-        notify('资源检查已更新。')
-      })
+      const checkForResource = id => {
+        const applied = (view.applied?.resources || []).find(item => item.id === id)
+        const needsWriteConfirm = resourceNeedsWriteConfirm(applied)
+        if (needsWriteConfirm && !confirmWriteActions()) return
+        act(async () => {
+          await rpc('nodeConfiguration.resource.check', needsWriteConfirm ? { resourceId: id, confirmWriteActions: true } : { resourceId: id })
+          notify('资源检查已更新。')
+        })
+      }
       const saveSecret = (resource, value) => act(async () => {
         await rpc('nodeConfiguration.resourceSecret.set', { resourceId: resource.id, value })
         setSecrets(current => ({ ...current, [resource.id]: '' }))
@@ -767,6 +821,7 @@ window.__ModuleLoader__.load({
                 appliedResource ? h('button', { type: 'button', className: 'bp-btn', disabled: busy, onClick: () => checkForResource(resource.id) }, '检查资源') : h('span', { className: 'bp-hint' }, '应用后可单独检查资源。'),
                 checked?.message ? h('span', { className: 'bp-hint' }, checked.message) : null,
               ),
+              checked?.verification ? h(ResourceVerification, { verification: checked.verification, actions: view.actions }) : null,
             )
           }),
         ),
@@ -816,15 +871,25 @@ window.__ModuleLoader__.load({
         try { const result = await fn(); if (message) notify(message); await load(result?.id || selectedId) }
         catch (error) { setError(error.message) } finally { setBusy(false) }
       }
-      const saveAndCheck = () => act(async () => {
-        const saved = await save(); const check = await rpc('workflow.check', { id: saved.id })
-        return { ...check, id: saved.id }
-      }, '工作流当前版本已检查。')
-      const publish = () => act(async () => {
-        const saved = await save(); const check = await rpc('workflow.check', { id: saved.id })
-        if (!check.ok) throw new Error(check.blockers?.[0]?.message || '自检未通过，不能发布。')
-        const result = await rpc('workflow.publish', { id: saved.id }); return result
-      }, '工作流已发布；只有当前自检有效的已发布版本会被任务选择。')
+      const saveAndCheck = () => {
+        const needsWriteConfirm = workflowNeedsWriteConfirm(editor, node)
+        if (needsWriteConfirm && !confirmWriteActions()) return
+        act(async () => {
+          const saved = await save()
+          const check = await rpc('workflow.check', { id: saved.id, ...(needsWriteConfirm ? { confirmWriteActions: true } : {}) })
+          return { ...check, id: saved.id }
+        }, '工作流当前版本已检查。')
+      }
+      const publish = () => {
+        const needsWriteConfirm = workflowNeedsWriteConfirm(editor, node)
+        if (needsWriteConfirm && !confirmWriteActions()) return
+        act(async () => {
+          const saved = await save()
+          const check = await rpc('workflow.check', { id: saved.id, ...(needsWriteConfirm ? { confirmWriteActions: true } : {}) })
+          if (!check.ok) throw new Error(check.blockers?.[0]?.message || '自检未通过，不能发布。')
+          const result = await rpc('workflow.publish', { id: saved.id }); return result
+        }, '工作流已发布；只有当前自检有效的已发布版本会被任务选择。')
+      }
       const compose = async () => {
         if (busy || !aiPrompt.trim()) return
         setError(''); setBusy(true)
@@ -892,6 +957,16 @@ window.__ModuleLoader__.load({
             (record.draftCheck?.blockers || []).map((item, index) => h('div', { key: index, className: 'bp-banner err', style: { marginTop: '8px' } }, item.message)),
             (record.draftCheck?.narrowed || []).map((item, index) => h('div', { key: index, className: 'bp-banner', style: { marginTop: '8px' } }, '已收窄：' + item.message)),
             (record.draftCheck?.effective || []).length ? h('p', { className: 'bp-hint' }, '实际授权：' + record.draftCheck.effective.map(item => actionLabel(item.action)).join('、')) : h('p', { className: 'bp-hint' }, '当前没有已证明的实际授权。'),
+            (record.draftCheck?.resourceWarnings || []).map((item, index) => h('div', { key: index, className: 'bp-banner warn', style: { marginTop: '8px' } }, item.message || item)),
+            (editor.resources || []).map(resourceId => {
+              const verification = node.appliedCheck?.resources?.[resourceId]?.verification
+              if (!verification) return null
+              const applied = resources.find(item => item.id === resourceId)
+              return h('div', { key: resourceId, style: { marginTop: '10px' } },
+                h('div', { className: 'bp-hint', style: { fontWeight: 600 } }, (applied?.name || resourceId) + ' · 写入能力真实验证'),
+                h(ResourceVerification, { verification, actions: data.actions || node.actions }),
+              )
+            }),
             (record.availability?.blockers || []).length && record.published ? h('p', { className: 'bp-hint' }, '当前不可用：' + record.availability.blockers.map(item => item.message).join('；')) : null,
           ) : null,
           h('div', { className: 'bp-actions' },
@@ -904,6 +979,16 @@ window.__ModuleLoader__.load({
         h(WorkflowRunPanel, { notify, setError }),
       )
     }
+
+    const workflowNeedsWriteConfirm = (editor, node) => (editor?.permissions || []).some(permission => {
+      const resource = (node?.applied?.resources || []).find(item => item.id === permission.resourceId)
+      if (!resource) return false
+      const allowed = WRITE_VERIFICATION_ACTIONS[resource.kind] || VERIFIABLE_ACTIONS_FALLBACK
+      if (!allowed.includes(permission.action)) return false
+      if (!(resource.ceiling || []).some(item => item.action === permission.action)) return false
+      const check = node?.appliedCheck?.resources?.[permission.resourceId]
+      return !(check?.status === 'ok' && (check?.provenActions || []).includes(permission.action))
+    })
 
     function WorkflowRunPanel({ notify, setError }) {
       const [list, setList] = useState([])

@@ -242,7 +242,7 @@ export async function dispatchRpc(method, payload, { webServer, nodeService, tas
     case 'nodeConfiguration.save':
       return nodeConfiguration.saveDesired(payload.config, { expectedRevision: payload.expectedRevision })
     case 'nodeConfiguration.check':
-      return nodeConfiguration.checkNode()
+      return nodeConfiguration.checkNode({ confirmWriteActions: payload?.confirmWriteActions === true })
     case 'nodeConfiguration.apply':
       return nodeConfiguration.apply({ expectedRevision: payload.expectedRevision })
     case 'nodeConfiguration.rotateToken':
@@ -267,13 +267,13 @@ export async function dispatchRpc(method, payload, { webServer, nodeService, tas
     case 'nodeConfiguration.resourceSecret.remove':
       return nodeConfiguration.removeResourceSecret(payload.resourceId)
     case 'nodeConfiguration.resource.check':
-      return nodeConfiguration.checkResource(payload.resourceId)
+      return nodeConfiguration.checkResource(payload.resourceId, { confirmWriteActions: payload?.confirmWriteActions === true })
     case 'workflows.list':
       return nodeConfiguration.workflowsView()
     case 'workflow.save':
       return nodeConfiguration.saveWorkflow(payload.workflow, { expectedRevision: payload.expectedRevision })
     case 'workflow.check':
-      return nodeConfiguration.checkWorkflow(payload.id)
+      return nodeConfiguration.checkWorkflow(payload.id, { confirmWriteActions: payload?.confirmWriteActions === true })
     case 'workflow.publish':
       return nodeConfiguration.publishWorkflow(payload.id)
     case 'workflow.archive':
