@@ -66,7 +66,7 @@ async function connectAll(t, a, b) {
   await b.node.addPeer(a.base, a.linkToken)
 }
 
-test('TC-1 TC-2 多跳探针直连回源，动态节点持久化并可重连', async t => {
+test('多跳探针直连回源，动态节点持久化并可重连', async t => {
   const a = await startNode(t, 'a', { acceptWorkflows: [] })
   const b = await startNode(t, 'b', { acceptWorkflows: [] })
   const c = await startNode(t, 'c', { acceptWorkflows: ['probe'] })
@@ -99,7 +99,7 @@ test('TC-1 TC-2 多跳探针直连回源，动态节点持久化并可重连', a
   await restarted.dispose()
 })
 
-test('TC-2 超跳数邀请不会到达远端节点并返回结构化失败', async t => {
+test('超跳数邀请不会到达远端节点并返回结构化失败', async t => {
   const a = await startNode(t, 'a2', { acceptWorkflows: [] })
   const b = await startNode(t, 'b2', { acceptWorkflows: [] })
   const c = await startNode(t, 'c2', { acceptWorkflows: ['probe'] })
@@ -117,7 +117,7 @@ test('TC-2 超跳数邀请不会到达远端节点并返回结构化失败', asy
   assert.equal((await c.node.listTasks()).length, before)
 })
 
-test('TC-3 多个候选同时接受时源节点只授予一个', async t => {
+test('多个候选同时接受时源节点只授予一个', async t => {
   const a = await startNode(t, 'a3', { acceptWorkflows: [] })
   const b = await startNode(t, 'b3', { acceptWorkflows: ['probe'] })
   const c = await startNode(t, 'c3', { acceptWorkflows: ['probe'] })
@@ -137,7 +137,7 @@ test('TC-3 多个候选同时接受时源节点只授予一个', async t => {
   assert.equal(Number(remoteOnB) + Number(remoteOnC), 1)
 })
 
-test('TC-4 执行节点下载输入并直连上传回显文件', async t => {
+test('执行节点下载输入并直连上传回显文件', async t => {
   const a = await startNode(t, 'a4', { acceptWorkflows: [] })
   const b = await startNode(t, 'b4', { acceptWorkflows: [] })
   const c = await startNode(t, 'c4', { acceptWorkflows: ['file-echo'] })
@@ -159,7 +159,7 @@ test('TC-4 执行节点下载输入并直连上传回显文件', async t => {
   assert.equal(bytes.toString(), 'hello-file')
 })
 
-test('TC-5 获授节点返回失败后源任务失败且不自动生成新任务', async t => {
+test('获授节点返回失败后源任务失败且不自动生成新任务', async t => {
   const a = await startNode(t, 'a5', { acceptWorkflows: [] })
   const b = await startNode(t, 'b5', { acceptWorkflows: [] })
   const c = await startNode(t, 'c5', { acceptWorkflows: ['fail'] })
@@ -176,7 +176,7 @@ test('TC-5 获授节点返回失败后源任务失败且不自动生成新任务
   assert.equal(task.error.code, 'EXECUTION_FAILED')
   assert.equal((await a.node.listTasks()).length, before + 1)
 })
-test('TC-6 已过期邀请被节点直接丢弃且不继续转发', async t => {
+test('已过期邀请被节点直接丢弃且不继续转发', async t => {
   const a = await startNode(t, 'a6', { acceptWorkflows: [] })
   const b = await startNode(t, 'b6', { acceptWorkflows: ['probe'] })
   const c = await startNode(t, 'c6', { acceptWorkflows: ['probe'] })
@@ -217,7 +217,7 @@ test('TC-6 已过期邀请被节点直接丢弃且不继续转发', async t => {
   assert.equal((await c.node.listTasks()).length, before)
 })
 
-test('TC-4 节点协议拒绝未关联请求，已关联节点的身份和邀请凭据可用', async t => {
+test('节点协议拒绝未关联请求，已关联节点的身份和邀请凭据可用', async t => {
   const a = await startNode(t, 'auth-a')
   const b = await startNode(t, 'auth-b')
   assert.equal((await fetch(`${b.base}/api/node/v1/identity`)).status, 401)

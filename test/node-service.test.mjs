@@ -36,7 +36,7 @@ async function harness(t, { passphrase = '' } = {}) {
   return { temp, node, web, base, setPassphrase }
 }
 
-test('TC-1 探针任务创建 UUID 目录并返回配置文本', async t => {
+test('探针任务创建 UUID 目录并返回配置文本', async t => {
   const h = await harness(t)
   const created = await h.node.createTask({
     title: 'helloword',
@@ -63,7 +63,7 @@ test('TC-1 探针任务创建 UUID 目录并返回配置文本', async t => {
   assert.match(await page.text(), /任务中心/)
 })
 
-test('TC-2 任务文件支持流式上传、Range 下载和污点文件名隔离', async t => {
+test('任务文件支持流式上传、Range 下载和污点文件名隔离', async t => {
   const h = await harness(t)
   const created = await h.node.createTask({ title: '文件任务', description: '接收文件', workflow: 'probe', probeReply: '已完成' })
   const bytes = Buffer.from('0123456789abcdef')
@@ -87,7 +87,7 @@ test('TC-2 任务文件支持流式上传、Range 下载和污点文件名隔离
   assert.equal(Buffer.from(await range.arrayBuffer()).toString(), '2345')
 })
 
-test('TC-3 任务页面展示文件清单和下载入口', async t => {
+test('任务页面展示文件清单和下载入口', async t => {
   const h = await harness(t)
   const created = await h.node.createTask({ title: '页面任务', description: '输出一个文件', workflow: 'probe', probeReply: '文件已生成' })
   await fetch(`${h.base}/api/node-tasks/${created.taskId}/files?name=report.txt`, { method: 'PUT', body: Buffer.from('report-body') })
@@ -101,7 +101,7 @@ test('TC-3 任务页面展示文件清单和下载入口', async t => {
   assert.match(html, /app\.js/)
 })
 
-test('TC-4 访问口令可选：无口令公开，有口令后数据接口要求登录', async t => {
+test('访问口令可选：无口令公开，有口令后数据接口要求登录', async t => {
   const h = await harness(t)
   assert.equal((await fetch(`${h.base}/api/tasks`)).status, 200)
 
@@ -124,7 +124,7 @@ test('TC-4 访问口令可选：无口令公开，有口令后数据接口要求
   assert.equal(allowed.status, 200)
 })
 
-test('TC-5 DSH 工具与 QQ 探测入口复用同一节点任务服务', async t => {
+test('DSH 工具与 QQ 探测入口复用同一节点任务服务', async t => {
   const h = await harness(t)
   const tools = createNodeTaskToolDefinitions(h.node)
   const submit = tools.find(item => item.name === 'dev_worker_task_submit')

@@ -11,6 +11,7 @@ import { TaskCenter, contentDisposition } from './lib/task-center.mjs'
 import { NodeConfiguration } from './lib/node-configuration.mjs'
 import { createDshModelAccess, composeWorkflowDraft } from './lib/dsh-models.mjs'
 import { createDshWorkRunner } from './lib/dsh-work-runner.mjs'
+import { createDwmWorkspaceManager } from './lib/dwm-workspace.mjs'
 
 export const name = 'dsh-dev-worker-mesh'
 export const inject = ['tools']
@@ -104,9 +105,12 @@ export async function apply(ctx, _config = {}) {
   nodeService.workResourcesProvider = () => (nodeConfiguration.state.node.applied.resources || [])
     .filter(resource => resource.kind === 'git')
     .map(resource => ({ id: resource.id, name: resource.name, kind: resource.kind, locator: resource.locator }))
+  const dwmWorkspace = createDwmWorkspaceManager(ctx, { logger, dshHome })
+  void dwmWorkspace.ensure().catch(error => logger.warn?.(`[dsh-dev-worker-mesh] 初始化 DWMWorkspace 失败：${error?.message || error}`))
   nodeService.workRunner = createDshWorkRunner(ctx, {
     logger,
     resolveModel: () => modelAccess.resolve(nodeConfiguration.state.node.applied.model),
+    workspaceGroup: dwmWorkspace,
   })
   nodeService.availableWorkflows = async () => (await nodeConfiguration.workflowsView()).workflows
     .filter(item => item.published && item.availability?.available)
@@ -154,7 +158,6 @@ export async function apply(ctx, _config = {}) {
     }, 'dsh-dev-worker-mesh.skill')
   })
 
-  // 工具和 UI 都调用同一个 Host service；权限在执行时检查，Skill 不授予权限。
   const registerTool = definition => ctx.effect(() => ctx.tools.register(definition), `dsh-dev-worker-mesh.tool.${definition.name}`)
 
   for (const definition of createNodeTaskToolDefinitions(nodeService, {
@@ -169,7 +172,6 @@ export async function apply(ctx, _config = {}) {
     ))
   }
 
-  // QQ 网关扩展只提供平台能力；业务入口仍然回到同一个节点任务服务。
   ctx.inject(['qqbotGateway'], scoped => {
     scoped.effect(() => scoped.qqbotGateway.registerInboundHandler(async message => {
       try {
@@ -180,7 +182,6 @@ export async function apply(ctx, _config = {}) {
     }), 'dsh-dev-worker-mesh.qq-inbound')
   })
 
-  // 受登录保护的插件 RPC：宿主 connection 负责认证与来源围栏，这里只分发 UI 动作。
   ctx.inject(['connection'], scoped => {
     scoped.effect(() => {
       const stop = scoped.connection.fetch.register({

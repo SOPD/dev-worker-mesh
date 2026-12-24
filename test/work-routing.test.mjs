@@ -57,7 +57,7 @@ async function startNode(t, name) {
   return { node, base, temp, secrets, linkToken }
 }
 
-test('TC-1 通用任务不再要求 mode 或 workflow：本机执行器直接完成', async t => {
+test('通用任务不再要求 mode 或 workflow：本机执行器直接完成', async t => {
   const a = await startNode(t, 'a')
   const calls = []
   a.node.workRunner = async work => {
@@ -77,7 +77,7 @@ test('TC-1 通用任务不再要求 mode 或 workflow：本机执行器直接完
   assert.ok(calls[0].deliverablesDir.endsWith(join(created.taskId, 'workspace', 'deliverables')))
 })
 
-test('TC-2 本机做不了时自动转发；接收节点任务中心可见并回传产物', async t => {
+test('本机做不了时自动转发；接收节点任务中心可见并回传产物', async t => {
   const a = await startNode(t, 'source')
   const b = await startNode(t, 'linux')
   a.node.workResourcesProvider = () => [{ id: 'repo-1', name: '风控仓库', kind: 'git', locator: 'http://git.example/risk.git' }]
@@ -141,7 +141,7 @@ test('TC-2 本机做不了时自动转发；接收节点任务中心可见并回
   assert.ok((await restarted.listTasks()).some(item => item.taskId === task.taskId && item.origin === 'remote'))
 })
 
-test('TC-3 本机可以完成时不向节点广播，也不产生远端任务', async t => {
+test('本机可以完成时不向节点广播，也不产生远端任务', async t => {
   const a = await startNode(t, 'local-ok')
   const b = await startNode(t, 'peer-idle')
   a.node.workRunner = async () => ({ summary: '源节点已经完成', artifacts: [] })
@@ -156,7 +156,7 @@ test('TC-3 本机可以完成时不向节点广播，也不产生远端任务', 
   assert.equal((await b.node.listTasks()).some(item => item.taskId === task.taskId), false)
 })
 
-test('TC-4 本机失败且没有候选接单时保持失败，不伪造成功', async t => {
+test('本机失败且没有候选接单时保持失败，不伪造成功', async t => {
   const a = await startNode(t, 'alone')
   a.node.workRunner = async () => { throw cannotHandle() }
   const created = await a.node.createTask({ title: '孤立打包', description: '打包 Linux 版客户端', offerTtlMs: 200 })
@@ -166,7 +166,7 @@ test('TC-4 本机失败且没有候选接单时保持失败，不伪造成功', 
   assert.equal(task.result, null)
 })
 
-test('TC-5 通用任务工具不再把 mode 或工作流类型列为输入', async t => {
+test('通用任务工具不再把 mode 或工作流类型列为输入', async t => {
   const a = await startNode(t, 'tool')
   a.node.workRunner = async () => ({ summary: '工具提交完成', artifacts: [] })
   const tools = createNodeTaskToolDefinitions(a.node)

@@ -44,7 +44,6 @@ window.__ModuleLoader__.load({
       .bp-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;}
       .bp-card{background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);border-radius:12px;padding:16px;}
       .bp-card h3{font-size:15px;margin:0 0 10px;}
-      /* 设置页经常以窄面板打开，不按视口宽度猜容器宽度：一律单列，字段组按可用宽度自动换行。 */
       .bp-layout{display:flex;flex-direction:column;gap:12px;align-items:stretch;}
       .bp-list{display:flex;flex-direction:row;flex-wrap:wrap;gap:6px;}
       .bp-pitem{flex:1 1 180px;min-width:150px;max-width:300px;text-align:left;background:transparent;border:1px solid transparent;border-radius:9px;padding:9px 10px;color:inherit;cursor:pointer;font:inherit;}
@@ -189,7 +188,6 @@ window.__ModuleLoader__.load({
       return urls.filter((item, index) => urls.indexOf(item) === index)
     }
 
-    // 定稿品牌图标几何（与 icon.svg、任务中心 brand-mark 共享同一拓扑）。
     const DWM_ICON_NODES = [
       [15.46, 8.41, 2.45],
       [5.46, 16.79, 2.46],

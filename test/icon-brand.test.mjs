@@ -7,14 +7,12 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8')
 
-// 定稿参考图的测量拓扑：5 节点（上、左、中右、最右、下）+ 6 条直连边。
-// 坐标已按参考图轮廓等比归一化到 36×36 viewBox（水平边距 3，垂直居中）。
 const CANONICAL_NODES = [
-  [15.46, 8.41, 2.45], // top
-  [5.46, 16.79, 2.46], // left
-  [22.93, 17.07, 2.47], // midright
-  [30.53, 19.01, 2.47], // rightmost
-  [15.69, 27.52, 2.53], // bottom
+  [15.46, 8.41, 2.45],
+  [5.46, 16.79, 2.46],
+  [22.93, 17.07, 2.47],
+  [30.53, 19.01, 2.47],
+  [15.69, 27.52, 2.53],
 ]
 const CANONICAL_EDGES = [[0, 1], [0, 2], [1, 4], [2, 4], [2, 3], [4, 3]]
 const CANONICAL_STROKE = 1.17

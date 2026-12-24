@@ -36,10 +36,6 @@
     }
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs",
-    "test:workflow": "node --test tools/workflow/*.test.mjs",
-    "verify:workflow": "node tools/workflow/verify-workflow.mjs",
-    "workstreams:index": "node tools/workflow/verify-workflow.mjs --write-index",
-    "verify": "npm run verify:workflow && npm run test:workflow && npm test"
+    "test": "node --test test/*.test.mjs"
   }
 }

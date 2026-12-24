@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
-test('TC-1 DSH 面板恢复任务中心、节点配置、工作流配置三页签；普通提交仍不要求工作流类型或模式', async () => {
+test('DSH 面板恢复任务中心、节点配置、工作流配置三页签；普通提交仍不要求工作流类型或模式', async () => {
   const source = await readFile(new URL('../client.js', import.meta.url), 'utf8')
   assert.match(source, /function TaskCenterPanel/)
   assert.match(source, /function NodeConfigurationPanel/)
@@ -80,7 +80,7 @@ test('TC-1 DSH 面板恢复任务中心、节点配置、工作流配置三页�
   assert.match(source, /'aria-pressed': task\.id === selectedId/)
 })
 
-test('TC-2 插件入口只注册节点任务工具与 RPC，不再装配旧流水线', async () => {
+test('插件入口只注册节点任务工具与 RPC，不再装配旧流水线', async () => {
   const source = await readFile(new URL('../index.js', import.meta.url), 'utf8')
   assert.match(source, /WebTaskServer/)
   assert.match(source, /createNodeTaskToolDefinitions/)
@@ -129,7 +129,7 @@ test('节点配置写入探测：确认警告先于保存、confirmWriteActions 
   assert.match(source, /需要手动处理/)
 })
 
-test('TC-4 工作流自检与发布：保存前写入确认、条件 confirmWriteActions、resourceWarnings 与资源验证渲染', async () => {
+test('工作流自检与发布：保存前写入确认、条件 confirmWriteActions、resourceWarnings 与资源验证渲染', async () => {
   const source = await readFile(new URL('../client.js', import.meta.url), 'utf8')
   const workflows = source.slice(source.indexOf('function WorkflowConfigurationPanel'), source.indexOf('function WorkflowRunPanel'))
   const saveAndCheck = workflows.slice(workflows.indexOf('const saveAndCheck'), workflows.indexOf('const publish'))

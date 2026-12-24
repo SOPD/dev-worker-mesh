@@ -47,6 +47,7 @@ dsh plugin --profile <profile 名> add <dev-worker-mesh 目录的绝对路径>
 - 每个任务在 `tasks/<UUID>/` 下拥有 `task.json`、`state.json`、`input/`、`output/`、`workspace/` 和 `tmp/`；
 - 普通任务缺省为通用 `work` 任务，只需要标题和描述，不需要选择 local/network 或工作流类型；`probe`、`file-echo` 保留为内部验证能力；
 - 节点通过 DSH standard preset Agent 在隔离工作区执行通用任务；本机明确不能完成（`CANNOT_COMPLETE`）或没有执行器时，自动转发给已关联节点；能完成的本机/节点执行后回传摘要和产物；
+- 启用后自动在 DSH 数据目录的 `dsh-dev-worker-mesh/workspace` 创建独立 DWMWorkspace 工作区，mesh 节点任务会话自动归组到该工作区（仅侧栏分组；实际 cwd 仍为每任务隔离目录；不修改全局默认工作区、既有工作区与 QQBOT 配置）；
 - 统一任务中心按任务号查看状态、结果和文件，支持 Range 下载；
 - 人工上传/下载使用任务文件接口，文件不能通过任意路径访问；
 - 节点配置默认监听 `127.0.0.1:8657` 并生成访问口令；本机直接回环访问免口令，其他来源使用口令或会话；
@@ -86,14 +87,11 @@ dsh plugin --profile <profile 名> add <dev-worker-mesh 目录的绝对路径>
 
 ```bash
 npm test                       # 插件自动化测试
-npm run verify:workflow        # 校验规格与专项资料一致性
-npm run test:workflow          # 工作流校验器测试
-npm run verify                 # 以上全部
 ```
 
 ## 数据与边界
 
-运行数据位于 DSH 数据目录的 `dsh-dev-worker-mesh/node/`。凭据由 DSH 凭据服务保存，不进入仓库、任务记录、报告或节点消息。
+运行数据位于 DSH 数据目录的 `dsh-dev-worker-mesh/node/`；DWMWorkspace 工作区的主目录位于 DSH 数据目录的 `dsh-dev-worker-mesh/workspace/`，与 `node/` 运行数据分离，插件启动时自动创建并保持幂等。凭据由 DSH 凭据服务保存，不进入仓库、任务记录、报告或节点消息。
 
 当前不提供：节点传输加密、多跳结果中继、中间节点拆任务、全局能力目录、每任务独立服务端口和独立于 DSH 的守护进程。通用任务由节点上的 DSH Agent 执行，实际能否完成取决于该节点的系统、工具链和可访问仓库；失败与结果以任务记录为准。
 

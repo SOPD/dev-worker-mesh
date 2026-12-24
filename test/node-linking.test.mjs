@@ -93,7 +93,7 @@ async function readJsonFile(path) {
   return JSON.parse(await readFile(path, 'utf8'))
 }
 
-test('TC-1 节点互联口令独立存储和轮换，人工口令不能访问节点协议', async t => {
+test('节点互联口令独立存储和轮换，人工口令不能访问节点协议', async t => {
   const a = await startNode(t, 'tc1')
   const linkToken = await a.config.getLinkToken()
   const accessToken = await a.config.getAccessToken()
@@ -126,7 +126,7 @@ test('TC-1 节点互联口令独立存储和轮换，人工口令不能访问节
   assert.ok(b.node.listPeers().some(peer => peer.nodeId === a.node.nodeId))
 })
 
-test('TC-2 单向输入正确口令后双方保存并重连，错误口令和非法目标不留关联', async t => {
+test('单向输入正确口令后双方保存并重连，错误口令和非法目标不留关联', async t => {
   const a = await startNode(t, 'tc2a')
   const b = await startNode(t, 'tc2b', { acceptWorkflows: ['probe'] })
   await a.node.addPeer(b.base, b.linkToken)
@@ -157,7 +157,7 @@ test('TC-2 单向输入正确口令后双方保存并重连，错误口令和非
   await restarted.dispose()
 })
 
-test('TC-3 移除关联撤销双方凭据，轮换本节点互联口令不影响已有对端', async t => {
+test('移除关联撤销双方凭据，轮换本节点互联口令不影响已有对端', async t => {
   const a = await startNode(t, 'tc3a')
   const b = await startNode(t, 'tc3b')
   const c = await startNode(t, 'tc3c')
@@ -187,7 +187,7 @@ test('TC-3 移除关联撤销双方凭据，轮换本节点互联口令不影响
   await assert.rejects(() => a.node.removePeer('missing-node'), error => error.code === 'PEER_NOT_FOUND')
 })
 
-test('TC-5 任务凭据只用于本次尝试，唯一授予后换发且明文不落盘', async t => {
+test('任务凭据只用于本次尝试，唯一授予后换发且明文不落盘', async t => {
   const a = await startNode(t, 'tc5a')
   const b = await startNode(t, 'tc5b', { acceptWorkflows: ['probe'] })
   await a.node.addPeer(b.base, b.linkToken)
@@ -258,7 +258,7 @@ test('TC-5 任务凭据只用于本次尝试，唯一授予后换发且明文不
   assert.equal((await fetch(taskUrl, { headers: authorized(attemptToken) })).status, 403)
 })
 
-test('TC-6 任务临时凭据过期后关联仍保留并能继续派发新任务', async t => {
+test('任务临时凭据过期后关联仍保留并能继续派发新任务', async t => {
   const a = await startNode(t, 'tc6a')
   const b = await startNode(t, 'tc6b', { acceptWorkflows: ['probe'] })
   await a.node.addPeer(b.base, b.linkToken)

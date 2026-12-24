@@ -112,7 +112,7 @@ test('网页任务中心：旧任务类型、旧提交入口与旧反馈接口�
   assert.equal(blocked.response.status, 429)
 })
 
-test('TC-4 登录后网页任务中心可查看节点任务与详情并下载文件', async t => {
+test('登录后网页任务中心可查看节点任务与详情并下载文件', async t => {
   const h = await harness(t)
   const task = await addTask(h.nodeService, { title: '网页可见性', probeReply: '节点任务结果' })
   const bytes = Buffer.from('abcdef')
@@ -145,7 +145,7 @@ test('TC-4 登录后网页任务中心可查看节点任务与详情并下载文
   assert.equal(JSON.stringify(detail).includes(h.temp), false)
 })
 
-test('TC-5 网页任务中心单页与节点任务路径深链使用同一页面', async t => {
+test('网页任务中心单页与节点任务路径深链使用同一页面', async t => {
   const h = await harness(t)
   const task = await addTask(h.nodeService)
   const root = await fetch(h.base + '/')

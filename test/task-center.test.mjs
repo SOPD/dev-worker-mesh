@@ -33,7 +33,7 @@ async function addNodeTask(nodeService, overrides = {}) {
   return nodeService.waitForTask(created.taskId, { timeoutMs: 3000 })
 }
 
-test('TC-1 任务中心只投影节点任务，详情可读且不泄露内部路径', async t => {
+test('任务中心只投影节点任务，详情可读且不泄露内部路径', async t => {
   const h = await harness(t)
   const node = await addNodeTask(h.nodeService)
   const nodeFile = await h.nodeService.addFile(node.taskId, { name: '说明.txt', mediaType: 'text/plain', role: 'output', data: Buffer.from('节点任务文件') })
@@ -98,7 +98,7 @@ test('DSH 登录态文件响应流式返回节点清单文件并拒绝缺失文�
   assert.equal(legacy.status, 404)
 })
 
-test('TC-2 搜索与状态筛选共用节点任务目录，计数保持准确', async t => {
+test('搜索与状态筛选共用节点任务目录，计数保持准确', async t => {
   const h = await harness(t)
   const probe = await addNodeTask(h.nodeService)
   const second = await addNodeTask(h.nodeService, { title: '卖出保证金告警检查', description: '查看卖出保证金告警展示' })
@@ -128,7 +128,7 @@ test('TC-2 搜索与状态筛选共用节点任务目录，计数保持准确', 
   assert.equal(page.tasks.length, 1)
 })
 
-test('TC-3 网页任务中心只展示节点任务，鉴权与文件下载保持，旧提交入口已删除', async t => {
+test('网页任务中心只展示节点任务，鉴权与文件下载保持，旧提交入口已删除', async t => {
   const h = await harness(t)
   const node = await addNodeTask(h.nodeService)
   const nodeBytes = Buffer.from('0123456789abcdef')

@@ -12,7 +12,7 @@ function fakeCredentials() {
   }
 }
 
-test('TC-1 凭据服务稍后就绪时，后续保存、读取和移除仍立即可用', async () => {
+test('凭据服务稍后就绪时，后续保存、读取和移除仍立即可用', async () => {
   let credentials
   const store = createSecretStore(() => credentials)
   assert.equal(await store.get('gitlab-read'), undefined)
