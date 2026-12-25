@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "dsh-dev-worker-mesh",
-    "description": "Multi-node task dispatch: a task needs only a title and description. It runs on the local node first; when the local node explicitly cannot complete the task or has no executor, it is automatically forwarded to linked nodes. Tasks run in isolated workspaces, and results return directly to the submitting node.",
+    "description": "Multi-node task dispatch: a task needs only a title and description. The node first makes a lightweight local-fit assessment from its environment, resources, and published workflows; it runs locally when suitable and a matching workflow exists, otherwise it broadcasts a task invitation to linked nodes outside the route history. Results return directly to the source node.",
     "detail": "docs/DETAIL.md"
   }
 }

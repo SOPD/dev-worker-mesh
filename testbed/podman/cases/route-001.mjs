@@ -5,10 +5,10 @@ export default {
   category: 'route',
   suites: ['smoke', 'regression', 'full'],
   requirements: ['REQ-ROUTE-01'],
-  purpose: '验证任务从源经中继到达唯一候选，候选直连源节点接受并回传，源节点形成动态 peer。',
-  preconditions: ['chain3：a-b、b-c 双向关联；仅 c 接受 probe；b 不接受 probe。'],
+  purpose: '验证任务由源节点固定广播到全部关联节点，沿路由历史转发到达唯一候选，候选直连源节点接受并回传，源节点形成动态 peer。',
+  preconditions: ['chain3：a-b、b-c 双向关联；仅 c 接受 probe；b 不接受 probe 并沿路由历史转发。'],
   steps: [
-    'a 创建 mode=network 的 probe 任务，指定 probeReply，maxHops=2。',
+    'a 创建 mode=network 的 probe 任务，指定 probeReply，任务总寿命 taskDeadlineMs=20s；a 的节点级遴选窗口 selectionMs=300ms。',
     '等待任务终态并核对结果。',
     '检查 c 的远端任务、b 的任务缺席、a 的动态 peer。',
   ],
@@ -21,7 +21,7 @@ export default {
   async run(ctx) {
     const lab = await ctx.createLab({
       nodes: {
-        a: { acceptWorkflows: [], acceptDecisionMs: 200 },
+        a: { acceptWorkflows: [], selectionMs: 300 },
         b: { acceptWorkflows: [] },
         c: { acceptWorkflows: ['probe'] },
       },
@@ -30,9 +30,9 @@ export default {
     const reply = 'ROUTE-001-OK'
     const created = await lab.createTask('a', {
       title: '跨节点链式探测 ROUTE-001',
-      description: '验证 A-B-C 三节点链式邀请与直连回源',
+      description: '验证 A-B-C 三节点链式广播与直连回源',
       workflow: 'probe', mode: 'network', probeReply: reply,
-      offerTtlMs: 6000, taskDeadlineMs: 20000, maxHops: 2,
+      taskDeadlineMs: 20000,
     })
     const task = await lab.waitTask('a', created.taskId, { timeoutMs: 30000 })
     ctx.check('源任务成功', task.status === 'succeeded', JSON.stringify(task.error || null))

@@ -156,6 +156,7 @@ function createFlowRunner(harness, options = {}) {
   return createDshWorkRunner(harness.ctx, {
     resolveModel: () => ({ provider: 'provider-a', model: 'model-a' }),
     ...(options.workspaceGroup ? { workspaceGroup: options.workspaceGroup } : {}),
+    ...(options.localContextProvider ? { localContextProvider: options.localContextProvider } : {}),
   })
 }
 
@@ -180,6 +181,15 @@ const rootFlow = () => ({
   ],
 })
 
+const flowSampleContext = {
+  nodeId: 'node-flow-01',
+  node: { name: '构建节点', description: '', revision: 2 },
+  environment: { platform: 'linux', arch: 'x64', release: '6.5.0', hostname: 'FLOW-01', nodeVersion: 'v22.11.0' },
+  selfCheck: { completed: true, canStart: true, state: 'ready' },
+  resources: [{ id: 'local-src', name: '源码', kind: 'local', ceiling: ['read'], provenActions: ['read'], status: 'ok' }],
+  workflows: [{ id: 'wf-flow', name: '发布流程', description: '构建并发布', resources: ['源码'], available: true, selfChecked: true, flowSummary: '' }],
+}
+
 test('同 session 连续两节点复用同一 handle，两次 followup 且第二次提示是新节点任务与可用结论', () => withTempTaskDirs(async ({ workspaceDir, deliverablesDir }) => {
   const harness = createFlowHarness()
   harness.replyQueue.push([
@@ -196,7 +206,8 @@ test('同 session 连续两节点复用同一 handle，两次 followup 且第二
   assert.match(first, /继续/)
   assert.match(first, /结束/)
   assert.ok(first.includes(FLOW_TOOL_NAME))
-  assert.equal(first.includes('CANNOT_COMPLETE'), false)
+  assert.match(first, /## dev-worker-mesh 插件简报/)
+  assert.match(first, /CANNOT_COMPLETE: 原因/)
   assert.equal(first.includes('由上一节点的结论'), false)
   assert.match(second, /第二节点任务/)
   assert.match(second, /完成/)
@@ -423,7 +434,7 @@ test('整条链共享 deadlineAt 预算，超时取消当前活跃 agent 并保�
   }
 })
 
-test('节点提示包含节点名称、任务、结论列表、工具用法与本地安全约束且无 CANNOT_COMPLETE 约定', () => {
+test('节点提示包含节点名称、任务、结论列表、工具用法、插件简报与本地安全约束', () => {
   const node = { name: '检查节点', task: '检查登录逻辑', outcomes: [{ label: '通过', next: null, newSession: false }, { label: '失败', next: null, newSession: true }] }
   const prompt = buildFlowNodePrompt(node, {
     work: { title: 't', description: '任务描述', workspaceDir: 'C:\\w', deliverablesDir: 'C:\\w\\deliverables' },
@@ -439,13 +450,49 @@ test('节点提示包含节点名称、任务、结论列表、工具用法与�
   assert.match(prompt, /conclusion/)
   assert.match(prompt, /http:\/\/git\.example\/risk\.git/)
   assert.match(prompt, /不要 push 到远端/)
-  assert.equal(prompt.includes('CANNOT_COMPLETE'), false)
+  assert.match(prompt, /## dev-worker-mesh 插件简报/)
+  assert.match(prompt, /CANNOT_COMPLETE: 原因/)
   const followupPrompt = buildFlowNodePrompt(node, { work: { workspaceDir: 'C:\\w', deliverablesDir: 'C:\\w\\deliverables' }, isFirst: false, triggerLabel: '通过' })
   assert.match(followupPrompt, /由上一节点的结论「通过」触发/)
   assert.equal(followupPrompt.includes('任务描述'), false)
   const emptyPrompt = buildFlowNodePrompt({ name: 'n', task: 't', outcomes: [] }, { work: {} })
   assert.match(emptyPrompt, /当前节点没有可选结论/)
 })
+
+test('flow 节点提示注入简报与任务工作流匹配信息', () => {
+  const node = { name: '打包节点', task: '打包客户端', outcomes: [{ label: '完成', next: null, newSession: false }] }
+  const prompt = buildFlowNodePrompt(node, {
+    work: { title: 't', description: 'd', workspaceDir: 'C:\\w', deliverablesDir: 'C:\\w\\deliverables', workflowMatched: true, matchedWorkflowId: 'wf-flow', matchedWorkflowName: '发布流程' },
+    isFirst: true,
+    localContext: flowSampleContext,
+  })
+  assert.match(prompt, /## dev-worker-mesh 插件简报/)
+  assert.match(prompt, /平台 linux，架构 x64，内核 6\.5\.0，主机名 FLOW-01/)
+  assert.match(prompt, /- 源码 \[local\] 允许动作上限：读取（read）；自检已证明动作：读取（read）；自检通过/)
+  assert.match(prompt, /本机（当前执行节点）的适配推断已匹配到已发布工作流「发布流程」（wf-flow）（workflowMatched=true）/)
+  assert.match(prompt, /首要任务不是探索/)
+  assert.match(prompt, /不要自行调用工具转发、广播任务或连接其他节点/)
+  assert.equal(prompt.includes('当前节点系统：'), false)
+})
+
+test('flow runner 每次运行获取一次本机快照并注入每个节点提示', () => withTempTaskDirs(async ({ workspaceDir, deliverablesDir }) => {
+  const harness = createFlowHarness()
+  harness.replyQueue.push([
+    { text: '第一节点回答', toolCalls: [{ args: { conclusion: '继续' } }] },
+    { text: '第二节点回答' },
+  ])
+  let providerCalls = 0
+  const runner = createFlowRunner(harness, {
+    localContextProvider: async () => { providerCalls++; return flowSampleContext },
+  })
+  await runner({ title: '流程任务', description: '任务描述', workspaceDir, deliverablesDir, flow: rootFlow() })
+  assert.equal(providerCalls, 1)
+  assert.equal(harness.agents[0].prompts.length, 2)
+  for (const prompt of harness.agents[0].prompts) {
+    assert.match(prompt, /## dev-worker-mesh 插件简报/)
+    assert.match(prompt, /平台 linux，架构 x64，内核 6\.5\.0，主机名 FLOW-01/)
+  }
+}))
 
 test('首轮 agent 创建期间超时：以 WORK_TIMEOUT 拒绝，超时后创建的 agent 无 followup 且句柄被释放', () => withTempTaskDirs(async ({ workspaceDir, deliverablesDir }) => {
   const harness = createFlowHarness()

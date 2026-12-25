@@ -418,6 +418,14 @@ window.__ModuleLoader__.load({
       const tone = ['ok', 'bad', 'warn', 'info'].includes(task.statusTone) ? task.statusTone : ''
       return h(Badge, { tone }, task.statusLabel || task.status || '未知状态')
     }
+    function taskWorkflowBadge(task) {
+      if (task.workflowMatched === true) {
+        const name = String(task.matchedWorkflowName || '').trim()
+        return h('span', { className: 'bp-badge info', title: name ? '匹配工作流：' + name : '本机已找到与任务目标匹配的已发布可用工作流' }, '工作流匹配')
+      }
+      if (task.workflowMatched === false) return h('span', { className: 'bp-badge', title: '本机未找到与任务目标匹配的已发布可用工作流' }, '未匹配工作流')
+      return null
+    }
     function taskErrorText(error) {
       const code = error?.code || ''
       const message = error?.message || ''
@@ -499,13 +507,14 @@ window.__ModuleLoader__.load({
         task.origin === 'remote' ? ['来源节点', task.sourceNodeId || '—'] : null,
         ['执行位置', task.executionLabel || TASK_MODE_LABELS[task.mode] || task.mode || '—'],
         typeof task.selfChecked === 'boolean' ? ['自检状态', task.selfChecked ? '已完成自检' : '未完成自检'] : null,
+        task.workflowMatched === true ? ['工作流匹配', task.matchedWorkflowName ? '已匹配工作流：' + task.matchedWorkflowName : '已匹配已发布工作流'] : task.workflowMatched === false ? ['工作流匹配', '未匹配工作流'] : null,
       ].filter(Boolean)
       return h('div', null,
         refreshError ? h('div', { className: 'bp-banner err', style: { marginBottom: '10px' } }, '刷新任务失败：' + refreshError) : null,
         h('div', { className: 'bp-task-detail' },
           h('div', { className: 'bp-task-detail-head' },
             h('button', { type: 'button', className: 'bp-btn bp-task-back', onClick: onBack }, '← 返回任务列表'),
-            h('div', { className: 'bp-row' }, taskTypeBadge(task), task.origin === 'remote' ? h(Badge, { tone: 'info' }, task.originLabel || '接收的远端任务') : null, taskStatusBadge(task)),
+            h('div', { className: 'bp-row' }, taskTypeBadge(task), task.origin === 'remote' ? h(Badge, { tone: 'info' }, task.originLabel || '接收的远端任务') : null, taskWorkflowBadge(task), taskStatusBadge(task)),
             h('h2', { className: 'bp-task-detail-title' }, task.title || task.id),
             h('div', { className: 'bp-task-id-row' },
               h('span', { className: 'bp-mono bp-hint', title: task.id }, '任务号 ' + shortTaskId(task.id) + '…'),
@@ -659,7 +668,7 @@ window.__ModuleLoader__.load({
           setQuery(''); setAppliedQuery(''); setStatus('all')
           setSelectedId(created.taskId); setSelected(null); setDetailLoading(true); setDetailError('')
           setReloadTick(current => current + 1)
-          notify?.('任务已提交：' + created.taskId + '。默认在本机隔离工作区执行；本机无法完成或没有执行器时，自动邀请已关联节点接手。')
+          notify?.('任务已提交：' + created.taskId + '。节点先做本机轻量适配判断；本机不适合或没有匹配工作流时，自动向已关联节点广播邀请。')
         } catch (error) { setError(error.message) } finally { setSubmitting(false) }
       }
       const copyTaskId = async text => {
@@ -675,7 +684,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'bp-section-head' },
           h('div', null,
             h('h3', null, '提交新任务'),
-            h('p', { className: 'bp-section-desc' }, '只需填写任务名称和描述。任务默认在本机隔离工作区执行；本机无法完成或没有执行器时，自动邀请已关联节点接手，结果与产物回传发起节点。'),
+            h('p', { className: 'bp-section-desc' }, '只需填写任务名称和描述。节点先做本机轻量适配判断：本机适合且有匹配的已发布工作流时在本机隔离工作区执行，否则自动向已关联节点广播邀请；结果与产物回传发起节点。'),
           ),
         ),
         h(Field, { label: '任务名称' }, h(TextInput, { value: newTitle, onChange: setNewTitle, placeholder: '例如：检查风控前端 bug 或 打包 Linux 版客户端' })),
@@ -686,7 +695,7 @@ window.__ModuleLoader__.load({
         ),
       )
       return h('div', { className: 'bp-task-center' },
-        h(PageHeader, { title: '任务', subtitle: '本机任务和接收的远端任务都在这里。提交任务只需名称和描述：默认在本机隔离工作区执行，本机无法完成时自动邀请已关联节点接手。' },
+        h(PageHeader, { title: '任务', subtitle: '本机任务和接收的远端任务都在这里。提交任务只需名称和描述：节点先做本机轻量适配判断，本机不适合或没有匹配工作流时自动向已关联节点广播邀请。' },
           h('button', { type: 'button', className: 'bp-btn', disabled: refreshing, onClick: refreshNow }, refreshing ? '刷新中…' : '刷新'),
           h('button', { type: 'button', className: 'bp-btn primary', 'aria-expanded': composerOpen, onClick: () => setComposerOpen(open => !open) }, composerOpen ? '收起提交' : '＋ 提交任务'),
         ),
@@ -720,7 +729,7 @@ window.__ModuleLoader__.load({
                   'aria-pressed': task.id === selectedId,
                   onClick: () => { setSelectedId(task.id); setSelected(null); setDetailLoading(true); setDetailError('') },
                 },
-                h('div', { className: 'bp-task-card-top' }, taskTypeBadge(task), task.origin === 'remote' ? h(Badge, { tone: 'info' }, task.originLabel || '接收的远端任务') : null, taskStatusBadge(task)),
+                h('div', { className: 'bp-task-card-top' }, taskTypeBadge(task), task.origin === 'remote' ? h(Badge, { tone: 'info' }, task.originLabel || '接收的远端任务') : null, taskWorkflowBadge(task), taskStatusBadge(task)),
                 h('div', { className: 'bp-task-title' }, task.title || task.id),
                 task.summary ? h('div', { className: 'bp-task-summary' }, task.summary) : null,
                 h('div', { className: 'bp-task-card-meta' }, [task.sourceLabel, fmtTime(task.updatedAt), task.fileCount ? '文件 ' + task.fileCount : '', typeof task.selfChecked === 'boolean' ? (task.selfChecked ? '已完成自检' : '未自检') : ''].filter(Boolean).join(' · ')),

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NodeConfiguration, scopeCovers } from '../lib/node-configuration.mjs'
 import { NodeService } from '../lib/node-service.mjs'
@@ -60,7 +60,6 @@ test('节点默认端口和访问边界：默认口令不进入配置或读接�
   assert.equal((await config.nodeStatus()).state, 'ready')
   assert.ok(secrets.values.has('node-access-token'))
 })
-
 test('节点修改先保存再检查再应用，应用失败不覆盖生效配置', async t => {
   const { config, root } = await makeConfig(t)
   const original = config.state.node.applied
@@ -895,4 +894,67 @@ test('flow 经保存、发布与 admit 进入任务 work 并传给执行器，�
   assert.deepEqual(admission.flow, flow)
   admission.flow.outcomes[0].next.name = '被篡改'
   assert.equal(config.state.workflows.records[draft.id].published.flow.outcomes[0].next.name, '下一节点')
+})
+
+test('localCapabilityContext 来自 applied 配置并暴露环境、资源与工作流，不含任何凭据', async t => {
+  const { config, root, secrets } = await makeConfig(t, { extra: { commandRunner: async () => ({ ok: true, stdout: '', stderr: '' }) } })
+  const repoDir = join(root, 'repo')
+  await mkdir(repoDir, { recursive: true })
+  const view = await config.nodeView()
+  const saved = await config.saveDesired({
+    ...view.desired,
+    name: '构建节点',
+    description: '日常构建与打包',
+    resources: [
+      { id: 'local-src', name: '源码', kind: 'local', locator: repoDir, auth: { method: 'none' }, ceiling: [{ action: 'read', scope: {} }] },
+      { id: 'git-remote', name: '风控仓库', kind: 'git', locator: 'http://git.example/risk.git', auth: { method: 'token' }, ceiling: [{ action: 'read', scope: {} }] },
+    ],
+  }, { expectedRevision: view.desired.revision })
+  await config.setResourceSecret('git-remote', 'git-secret-value-DoNotLeak')
+  const check = await config.checkNode()
+  assert.equal(check.canStart, true)
+  await config.apply({ expectedRevision: saved.desired.revision })
+  const flow = { name: '构建', task: '构建客户端', outcomes: [{ label: '完成', next: null, newSession: false }] }
+  const draft = await config.saveWorkflow({ name: '打包流程', description: '构建并打包客户端', resources: ['local-src', 'git-remote'], permissions: [{ resourceId: 'local-src', action: 'read', required: true }], flow })
+  await config.checkWorkflow(draft.id)
+  await config.publishWorkflow(draft.id)
+
+  const context = config.localCapabilityContext()
+  const serialized = JSON.stringify(context)
+  const token = await config.getAccessToken()
+  assert.equal(serialized.includes('git-secret-value-DoNotLeak'), false)
+  assert.equal(serialized.includes('credentialRef'), false)
+  assert.equal(serialized.includes('node-resource-'), false)
+  assert.equal(serialized.includes(token), false)
+  assert.equal(serialized.includes('addresses'), false)
+  assert.equal(secrets.values.has('node-resource-git-remote'), true)
+  assert.equal(context.node.name, '构建节点')
+  assert.equal(context.node.description, '日常构建与打包')
+  assert.equal(context.node.revision, config.state.node.applied.revision)
+  assert.equal(context.environment.platform, process.platform)
+  assert.equal(context.environment.hostname, hostname())
+  assert.ok(context.environment.arch)
+  assert.ok(context.environment.release)
+  assert.equal(context.selfCheck.completed, true)
+  assert.equal(context.selfCheck.canStart, true)
+  const localResource = context.resources.find(item => item.id === 'local-src')
+  assert.deepEqual(localResource.ceiling, ['read'])
+  assert.deepEqual(localResource.provenActions, ['read'])
+  assert.equal(localResource.status, 'ok')
+  const gitResource = context.resources.find(item => item.id === 'git-remote')
+  assert.deepEqual(gitResource.provenActions, ['read'])
+  assert.equal(gitResource.status, 'ok')
+  assert.equal(context.workflows.length, 1)
+  assert.equal(context.workflows[0].id, draft.id)
+  assert.equal(context.workflows[0].name, '打包流程')
+  assert.equal(context.workflows[0].available, true)
+  assert.equal(context.workflows[0].selfChecked, true)
+  assert.deepEqual(context.workflows[0].resources, ['源码', '风控仓库'])
+  assert.equal(context.workflows[0].flowSummary, '构建')
+
+  const nextView = await config.nodeView()
+  await config.saveDesired({ ...nextView.desired, name: '未应用的名称' }, { expectedRevision: nextView.desired.revision })
+  const afterDesired = config.localCapabilityContext()
+  assert.equal(afterDesired.node.name, '构建节点')
+  assert.equal(afterDesired.node.revision, config.state.node.applied.revision)
 })

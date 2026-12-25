@@ -70,7 +70,9 @@ test('网页任务中心：旧任务类型、旧提交入口与旧反馈接口�
   assert.match(html, /dsh-dev-worker-mesh/)
   assert.match(html, /任务中心/)
   assert.match(html, /搜索任务号、标题或描述/)
-  assert.equal(html.includes('工作流'), false)
+  assert.equal(html.includes('workflowId'), false)
+  assert.equal(html.includes('name="workflow"'), false)
+  assert.equal(html.includes('id="workflow"'), false)
   assert.equal(html.includes('提交修复问题'), false)
   assert.equal(html.includes('type="file"'), false)
   assert.equal(html.includes('data-type="validation"'), false)
@@ -87,7 +89,9 @@ test('网页任务中心：旧任务类型、旧提交入口与旧反馈接口�
   assert.match(appText, /\/api\/tasks/)
   assert.match(appText, /origin === 'remote'/)
   assert.match(appText, /origin origin-remote/)
-  assert.equal(appText.includes('工作流'), false)
+  assert.equal(appText.includes('workflowId'), false)
+  assert.match(appText, /workflowMatched === true/)
+  assert.match(appText, /workflowMatched === false/)
   assert.equal(appText.includes('/api/feedback'), false)
   assert.equal(appText.includes('FormData'), false)
   assert.equal(appText.includes('onboardingResult'), false)
@@ -695,4 +699,51 @@ test('网页任务中心脚本：详情展示任务自检状态，旧任务缺�
   assert.equal(legacyInfo.includes('undefined'), false)
   assert.equal(legacyInfo.includes('自检'), false)
   assert.equal(textOf(elements.get('detail-content')).includes('undefined'), false)
+})
+
+test('网页任务中心脚本：任务卡片与详情按 true/false/null 渲染工作流匹配标志', async () => {
+  const now = '2026-12-25T08:00:00.000Z'
+  const base = { type: 'node', typeLabel: '通用任务', status: 'succeeded', statusLabel: '已完成', statusGroup: 'succeeded', statusTone: 'ok', origin: 'local', sourceLabel: '网页', summary: '', createdAt: now, updatedAt: now, fileCount: 0, mode: 'local', executionLabel: '本机执行', files: [], result: { summary: '' } }
+  const matched = { ...base, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', title: '匹配任务', workflowMatched: true, matchedWorkflowName: '发布流程' }
+  const unmatched = { ...base, id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', title: '未匹配任务', workflowMatched: false }
+  const legacy = { ...base, id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', title: '未评估任务' }
+  const page = await loadTaskCenter(call => {
+    const pathname = new URL(call.path, 'http://localhost').pathname
+    if (pathname === '/api/status') return jsonResponse(200, { authenticated: true })
+    if (pathname === '/api/tasks' && call.method === 'GET') return jsonResponse(200, { ok: true, tasks: [matched, unmatched, legacy], total: 3, counts: { total: 3, byStatus: {} }, offset: 0, limit: 200 })
+    if (pathname === '/api/tasks/' + matched.id) return jsonResponse(200, { ok: true, task: matched })
+    if (pathname === '/api/tasks/' + unmatched.id) return jsonResponse(200, { ok: true, task: unmatched })
+    if (pathname === '/api/tasks/' + legacy.id) return jsonResponse(200, { ok: true, task: legacy })
+    return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: '未找到页面' } })
+  })
+  const { elements } = page
+  const cardFor = id => elements.get('task-list').querySelectorAll('[data-task-id]').find(node => node.getAttribute('data-task-id') === id)
+
+  const matchedBadge = findByClass(cardFor(matched.id), 'workflow-matched')
+  assert.ok(matchedBadge)
+  assert.equal(matchedBadge.textContent, '工作流匹配')
+  assert.equal(matchedBadge.getAttribute('title'), '匹配工作流：发布流程')
+  const unmatchedBadge = findByClass(cardFor(unmatched.id), 'workflow-unmatched')
+  assert.ok(unmatchedBadge)
+  assert.equal(unmatchedBadge.textContent, '未匹配工作流')
+  assert.equal(findByClass(cardFor(legacy.id), 'workflow-matched'), null)
+  assert.equal(findByClass(cardFor(legacy.id), 'workflow-unmatched'), null)
+
+  await fire(cardFor(matched.id), 'click')
+  await settle()
+  assert.ok(findByClass(elements.get('detail-content'), 'workflow-matched'))
+  assert.match(textOf(findByClass(elements.get('detail-content'), 'key-values')), /工作流匹配已匹配工作流：发布流程/)
+
+  await fire(cardFor(unmatched.id), 'click')
+  await settle()
+  assert.ok(findByClass(elements.get('detail-content'), 'workflow-unmatched'))
+  assert.match(textOf(findByClass(elements.get('detail-content'), 'key-values')), /工作流匹配未匹配工作流/)
+
+  await fire(cardFor(legacy.id), 'click')
+  await settle()
+  const legacyDetail = elements.get('detail-content')
+  assert.equal(findByClass(legacyDetail, 'workflow-matched'), null)
+  assert.equal(findByClass(legacyDetail, 'workflow-unmatched'), null)
+  assert.equal(textOf(findByClass(legacyDetail, 'key-values')).includes('工作流匹配'), false)
+  assert.equal(textOf(legacyDetail).includes('undefined'), false)
 })

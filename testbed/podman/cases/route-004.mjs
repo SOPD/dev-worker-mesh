@@ -5,10 +5,10 @@ export default {
   category: 'route',
   suites: ['regression', 'full'],
   requirements: ['REQ-ROUTE-02'],
-  purpose: '验证多个候选并发接受时仅一个获得任务，其余被明确拒绝，不重复执行。',
-  preconditions: ['fan3：a-b、a-c 双向关联；b、c 均接受 probe。'],
+  purpose: '验证遴选窗口内多个候选并发接受时仅一个获得任务，其余被明确拒绝，不重复执行。',
+  preconditions: ['fan3：a-b、a-c 双向关联；b、c 均接受 probe；a 的遴选窗口 selectionMs=300ms。'],
   steps: [
-    'a 创建 probe 任务，maxHops=1。',
+    'a 创建 probe 任务（遴选窗口 selectionMs=300ms 由 a 节点配置提供，窗口内接受排队，窗口结束唯一授予）。',
     '等待终态并核对授予节点。',
     '统计 b、c 的远端任务总数。',
   ],
@@ -20,7 +20,7 @@ export default {
   async run(ctx) {
     const lab = await ctx.createLab({
       nodes: {
-        a: { acceptWorkflows: [], acceptDecisionMs: 300 },
+        a: { acceptWorkflows: [], selectionMs: 300 },
         b: { acceptWorkflows: ['probe'] },
         c: { acceptWorkflows: ['probe'] },
       },
@@ -31,7 +31,7 @@ export default {
       title: '并发竞争探测 ROUTE-004',
       description: '验证多候选竞争时唯一授予',
       workflow: 'probe', mode: 'network', probeReply: reply,
-      offerTtlMs: 5000, taskDeadlineMs: 20000, maxHops: 1,
+      taskDeadlineMs: 20000,
     })
     const task = await lab.waitTask('a', created.taskId, { timeoutMs: 30000 })
     ctx.check('源任务成功', task.status === 'succeeded', JSON.stringify(task.error || null))

@@ -49,6 +49,8 @@ test('任务中心只投影节点任务，详情可读且不泄露内部路径',
   assert.equal(item.statusGroup, 'succeeded')
   assert.equal(item.fileCount, 1)
   assert.equal(item.selfChecked, false)
+  assert.equal(item.workflowMatched, null)
+  assert.equal(item.matchedWorkflowName, '')
   assert.equal(JSON.stringify(listed).includes(h.temp), false)
   assert.equal(JSON.stringify(listed).includes('sourceAssessment'), false)
 
@@ -61,9 +63,48 @@ test('任务中心只投影节点任务，详情可读且不泄露内部路径',
   assert.equal(detail.files[0].fileId, nodeFile.fileId)
   assert.match(detail.files[0].downloadPath, new RegExp(`^/api/tasks/${node.taskId}/files/`))
   assert.equal(detail.selfChecked, false)
+  assert.equal(detail.workflowMatched, null)
+  assert.equal(detail.matchedWorkflowName, '')
   assert.equal(JSON.stringify(detail).includes('nodeDownloadUrl'), false)
   assert.equal(JSON.stringify(detail).includes('sourceAssessment'), false)
   assert.equal(JSON.stringify(detail).includes(h.temp), false)
+})
+
+test('任务中心读模型输出工作流匹配三态、截断匹配工作流名并纳入搜索', async () => {
+  const base = { status: 'succeeded', description: '描述', createdAt: '2026-12-25T08:00:00.000Z', updatedAt: '2026-12-25T08:01:00.000Z', files: [], result: { summary: '' } }
+  const matched = { ...base, taskId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', title: '匹配任务', workflowMatched: true, matchedWorkflowId: 'wf-1', matchedWorkflowName: '发布流程' }
+  const unmatched = { ...base, taskId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', title: '未匹配任务', workflowMatched: false, matchedWorkflowId: null, matchedWorkflowName: null }
+  const unevaluated = { ...base, taskId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', title: '未评估任务' }
+  const longName = { ...base, taskId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', title: '长名任务', workflowMatched: true, matchedWorkflowName: '流'.repeat(300) }
+  const tasks = [matched, unmatched, unevaluated, longName]
+  const center = new TaskCenter({ nodeService: { listTasks: async () => tasks, getTask: id => tasks.find(item => item.taskId === id) || null }, logger: log })
+
+  const listed = await center.list()
+  assert.equal(listed.total, 4)
+  const byId = Object.fromEntries(listed.tasks.map(item => [item.id, item]))
+  assert.equal(byId[matched.taskId].workflowMatched, true)
+  assert.equal(byId[matched.taskId].matchedWorkflowName, '发布流程')
+  assert.equal(byId[matched.taskId].workflowMatchLabel, '工作流匹配 · 发布流程')
+  assert.equal(byId[unmatched.taskId].workflowMatched, false)
+  assert.equal(byId[unmatched.taskId].matchedWorkflowName, '')
+  assert.equal(byId[unmatched.taskId].workflowMatchLabel, '未匹配工作流')
+  assert.equal(byId[unevaluated.taskId].workflowMatched, null)
+  assert.equal('workflowMatchLabel' in byId[unevaluated.taskId], false)
+  assert.equal(byId[unevaluated.taskId].matchedWorkflowName, '')
+  assert.equal(byId[longName.taskId].matchedWorkflowName, '流'.repeat(200))
+  assert.equal(byId[longName.taskId].workflowMatchLabel, '工作流匹配 · ' + '流'.repeat(200))
+
+  const detail = await center.get(matched.taskId)
+  assert.equal(detail.workflowMatched, true)
+  assert.equal(detail.matchedWorkflowName, '发布流程')
+  assert.equal(detail.workflowMatchLabel, '工作流匹配 · 发布流程')
+
+  const nameSearch = await center.list({ q: '发布流程' })
+  assert.deepEqual(nameSearch.tasks.map(item => item.id), [matched.taskId])
+  const matchedSearch = await center.list({ q: '工作流匹配' })
+  assert.deepEqual(matchedSearch.tasks.map(item => item.id).sort(), [longName.taskId, matched.taskId].sort())
+  const unmatchedSearch = await center.list({ q: '未匹配工作流' })
+  assert.deepEqual(unmatchedSearch.tasks.map(item => item.id), [unmatched.taskId])
 })
 
 test('DSH RPC 只接受节点任务；旧 BF 任务号和旧 RPC 已不存在', async t => {

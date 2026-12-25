@@ -6,7 +6,7 @@ export default {
   suites: ['smoke', 'regression', 'full'],
   requirements: ['REQ-STATE-01'],
   purpose: '验证节点容器重启后身份、互联凭据、peers 和历史任务仍从数据卷恢复。',
-  preconditions: ['chain3：a-b、b-c 双向关联；c 接受 probe。'],
+  preconditions: ['chain3：a-b、b-c 双向关联；c 接受 probe；a 的遴选窗口 selectionMs=200ms。'],
   steps: [
     '创建并等待首个 probe 成功，记录 c 的身份与 peers。',
     'podman restart c 并等待控制面恢复。',
@@ -21,13 +21,13 @@ export default {
   async run(ctx) {
     const lab = await ctx.createLab({
       nodes: {
-        a: { acceptWorkflows: [], acceptDecisionMs: 200 },
+        a: { acceptWorkflows: [], selectionMs: 200 },
         b: { acceptWorkflows: [] },
         c: { acceptWorkflows: ['probe'] },
       },
       links: [['a', 'b'], ['b', 'c']],
     })
-    const first = await lab.createTask('a', { title: 'STATE-001 首次探测', description: '重启前建立远端任务', workflow: 'probe', mode: 'network', probeReply: 'STATE-001-首次', offerTtlMs: 6000, taskDeadlineMs: 20000, maxHops: 2 })
+    const first = await lab.createTask('a', { title: 'STATE-001 首次探测', description: '重启前建立远端任务', workflow: 'probe', mode: 'network', probeReply: 'STATE-001-首次', taskDeadlineMs: 20000 })
     const firstTask = await lab.waitTask('a', first.taskId, { timeoutMs: 30000 })
     ctx.check('重启前探测成功', firstTask.status === 'succeeded', JSON.stringify(firstTask.error || null))
     const nodeIdBefore = lab.nodes.c.nodeId
@@ -43,7 +43,7 @@ export default {
     const remoteAfter = (snapAfter.tasks || []).find(item => item.taskId === first.taskId)
     ctx.check('重启后历史远端任务保留', Boolean(remoteAfter && remoteAfter.status === 'succeeded'), JSON.stringify(remoteAfter ? { status: remoteAfter.status, origin: remoteAfter.origin } : null))
     for (const alias of ['a', 'b', 'c']) await lab.reconnectPeers(alias)
-    const second = await lab.createTask('a', { title: 'STATE-001 重启后探测', description: '验证重连后路由仍可用', workflow: 'probe', mode: 'network', probeReply: 'STATE-001-重启后', offerTtlMs: 6000, taskDeadlineMs: 20000, maxHops: 2 })
+    const second = await lab.createTask('a', { title: 'STATE-001 重启后探测', description: '验证重连后路由仍可用', workflow: 'probe', mode: 'network', probeReply: 'STATE-001-重启后', taskDeadlineMs: 20000 })
     const secondTask = await lab.waitTask('a', second.taskId, { timeoutMs: 30000 })
     ctx.check('重启并重连后新探测成功', secondTask.status === 'succeeded' && secondTask.result?.summary === 'STATE-001-重启后', JSON.stringify({ status: secondTask.status, summary: secondTask.result?.summary }))
   },

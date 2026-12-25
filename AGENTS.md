@@ -1,14 +1,16 @@
 # AGENTS.md · dev-worker-mesh
 
-本仓库是 **dev-worker-mesh** 项目，以 **dsh-dev-worker-mesh** 插件为当前实现基础。当前已实现单端口节点任务服务、UUID 任务目录、缺省通用任务的本机优先执行与自动节点转发、DSH Agent 通用执行器、接收节点任务可见、动态节点、多跳任务邀请、直连源节点接受与产物回传、任务会话 DWMWorkspace 归组；节点协议使用节点互联口令、节点关联凭据和任务临时凭据鉴权，但不提供传输加密。真实多主机部署、节点传输加密和更多外部动作属于后续范围，不要把未实现能力描述成现有能力。
+本仓库是 **dev-worker-mesh** 项目，以 **dsh-dev-worker-mesh** 插件为当前实现基础。当前已实现单端口节点任务服务、UUID 任务目录、缺省通用任务的本机轻量适配推断与固定广播（广播目标为全部有地址的关联节点减去路由历史，无最大跳数）、工作流匹配提示标志、DSH Agent 通用执行器与插件提示简报、接收节点任务可见、动态节点、多跳任务邀请、直连源节点接受与产物回传、统一过期/遴选时间、任务会话 DWMWorkspace 归组；节点协议使用节点互联口令、节点关联凭据和任务临时凭据鉴权，但不提供传输加密。真实多主机部署、节点传输加密和更多外部动作属于后续范围，不要把未实现能力描述成现有能力。
 
 ## 目录地图
 
 ```text
 index.js                 DSH Host 入口：工具、RPC、注入与插件生命周期
 client.js                DSH Web 设置/主面板界面
-lib/node-service.mjs     节点任务核心：任务目录、通用任务自动路由、接收远端任务、节点记录、邀请转发与直连回源
-lib/dsh-work-runner.mjs  DSH Agent 通用执行器：standard preset、任务工作区、时间/取消控制、交付物收集与摘要脱敏
+lib/node-service.mjs     节点任务核心：任务目录、固定广播/路由历史、遴选与统一过期、轻量推断钩子、接收远端任务与直连回源
+lib/dsh-work-runner.mjs  DSH Agent 通用执行器：standard preset、插件简报注入、任务工作区、时间/取消控制、交付物收集与摘要脱敏
+lib/dsh-fit-assessor.mjs 单轮无工具的轻量本机适配推断适配器（DSH LLM stream）
+lib/mesh-briefing.mjs    协作网络术语与 worker 插件简报格式化（单一代码源）
 lib/dwm-workspace.mjs    DWMWorkspace 工作区：幂等创建与任务会话归组
 lib/node-configuration.mjs 节点配置、资源、授权与工作流生命周期
 lib/node-http.mjs        单端口人工/节点 HTTP 路由、任务文件响应
@@ -52,6 +54,7 @@ npm test                 # 插件自动化测试
 - 网页登录口令、会话 Cookie 与凭据不得写入源码、测试夹具或文档；测试使用临时目录和假服务。
 - 节点协议使用节点互联口令、节点关联凭据和任务临时凭据鉴权，仍不提供传输加密，按可信局域网或 VPN 处理；人工入口使用独立访问口令。
 - 不要在仓库中放置 `node_modules/`、运行时 `state.json`、工作区、任务产物、日志或临时校验文件。
+- 轻量适配推断只向 DSH LLM 服务发送任务与本机安全能力摘要，不得携带凭据、凭据引用、口令或网络地址；摘要来自 applied 配置，不进入任务快照或 offer。`workflowMatched` 是提示/展示标志，当前不是代码级硬拦截。
 
 ## Git
 

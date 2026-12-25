@@ -115,6 +115,9 @@ textarea{resize:vertical;min-height:132px}
 .badge.status-warn{background:var(--warn-soft);color:var(--warn)}
 .badge.status-info{background:var(--brand-soft);color:var(--brand-strong)}
 .badge.status-neutral{background:#edf2f4;color:#526b78}
+.badge.origin-remote{background:var(--warn-soft);color:var(--warn)}
+.badge.workflow-matched{background:var(--brand-soft);color:var(--brand-strong)}
+.badge.workflow-unmatched{background:#edf2f4;color:#526b78}
 .task-title{font-size:14px;font-weight:650;line-height:1.4;color:#183542;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .task-card-time{margin-left:auto;color:var(--muted);font-size:11px;white-space:nowrap}
 .task-meta{display:flex;align-items:center;gap:6px 10px;margin-top:4px;min-width:0;color:var(--muted);font-size:11.5px}

@@ -69,7 +69,7 @@ function configView() {
   const config = node.config()
   return {
     enabled: config.enabled, host: config.host, port: config.port, publicBaseUrl: config.publicBaseUrl,
-    offerTtlMs: config.offerTtlMs, taskDeadlineMs: config.taskDeadlineMs, maxHops: config.maxHops,
+    selectionMs: config.selectionMs, taskDeadlineMs: config.taskDeadlineMs,
     acceptWorkflows: config.acceptWorkflows, nodeId: node.nodeId,
   }
 }
@@ -80,22 +80,20 @@ if (!initialSecrets[LINK_TOKEN_REF]) await secretStore.set(LINK_TOKEN_REF, rando
 
 const acceptWorkflowsRaw = process.env.LAB_ACCEPT_WORKFLOWS
 const acceptWorkflows = acceptWorkflowsRaw === undefined ? ['probe', 'file-echo'] : acceptWorkflowsRaw.split(',').map(item => item.trim()).filter(Boolean)
-const acceptDecisionRaw = process.env.LAB_ACCEPT_DECISION_MS
-const acceptDecisionMs = acceptDecisionRaw === undefined || acceptDecisionRaw === '' ? null : Number(acceptDecisionRaw)
+const selectionRaw = Number(process.env.LAB_SELECTION_MS)
+const selectionMs = Number.isFinite(selectionRaw) ? Math.max(0, Math.floor(selectionRaw)) : 30000
 
 const node = new NodeService({
   rootDir: NODE_ROOT,
   defaultConfig: {
     enabled: true, host: '0.0.0.0', port: NODE_PORT,
     publicBaseUrl: process.env.LAB_PUBLIC_BASE_URL || `http://node-${ALIAS}:${NODE_PORT}`,
-    offerTtlMs: intEnv('LAB_OFFER_TTL_MS', 30000),
     taskDeadlineMs: intEnv('LAB_TASK_DEADLINE_MS', 120000),
-    maxHops: intEnv('LAB_MAX_HOPS', 3),
+    selectionMs,
     acceptWorkflows,
   },
   logger: { info: message => log('info', message), warn: message => log('warn', message) },
   secretStore,
-  ...(Number.isFinite(acceptDecisionMs) ? { acceptDecisionMs } : {}),
 })
 await node.init()
 await node.setPublicBaseUrl(process.env.LAB_PUBLIC_BASE_URL || `http://node-${ALIAS}:${NODE_PORT}`)
@@ -114,6 +112,35 @@ if (process.env.LAB_STUB_WORK_RUNNER === '1') {
 node.on('change', task => {
   if (task?.taskId) log('info', 'task changed', { taskId: task.taskId, status: task.status, mode: task.mode })
 })
+
+const offerEvents = []
+const productHandleOffer = node.handleOffer.bind(node)
+node.handleOffer = async (wrapper, options = {}) => {
+  const event = {
+    ts: new Date().toISOString(),
+    fromNodeId: String(options.fromNodeId ?? ''),
+    offerId: String(wrapper?.offer?.offerId ?? ''),
+    routeHistory: Array.isArray(wrapper?.routeHistory) ? wrapper.routeHistory.map(String) : [],
+    accepted: false,
+    forwarded: false,
+    forwardedCount: null,
+    reason: '',
+  }
+  try {
+    const result = await productHandleOffer(wrapper, options)
+    event.accepted = result?.accepted === true
+    event.forwarded = result?.forwarded === true
+    event.forwardedCount = result?.forwardedCount ?? null
+    event.reason = String(result?.reason || (event.accepted ? 'ACCEPTED' : event.forwarded ? 'FORWARDED' : 'NO_TARGET'))
+    return result
+  } catch (error) {
+    event.reason = 'ERROR:' + String(error?.code || 'NODE_ERROR')
+    throw error
+  } finally {
+    offerEvents.push(event)
+    if (offerEvents.length > 200) offerEvents.splice(0, offerEvents.length - 200)
+  }
+}
 
 const router = new NodeRequestRouter({ nodeService: node, canAccessHuman: async () => true })
 const productServer = createServer((req, res) => {
@@ -140,12 +167,12 @@ const controlServer = createServer(async (req, res) => {
     if (method === 'GET' && path === '/lab/snapshot') {
       return sendJson(res, 200, { ok: true, alias: ALIAS, nodeId: node.nodeId, config: configView(), peers: await node.peersView(), tasks: await node.listTasks() })
     }
+    if (method === 'GET' && path === '/lab/events') return sendJson(res, 200, { ok: true, alias: ALIAS, events: offerEvents })
     if (method === 'POST' && path === '/lab/tasks') {
       const body = await readControlBody(req)
       const input = {
         title: body.title, description: body.description, workflow: body.workflow, mode: body.mode,
-        probeReply: body.probeReply, offerTtlMs: body.offerTtlMs, taskDeadlineMs: body.taskDeadlineMs,
-        maxHops: body.maxHops, sourceAssessment: body.sourceAssessment,
+        probeReply: body.probeReply, selectionMs: body.selectionMs, taskDeadlineMs: body.taskDeadlineMs,
       }
       if (Array.isArray(body.attachments)) {
         input.attachments = body.attachments.map(item => ({
@@ -185,7 +212,7 @@ const controlServer = createServer(async (req, res) => {
 })
 await new Promise(resolve => controlServer.listen(CONTROL_PORT, '0.0.0.0', resolve))
 
-log('info', 'agent started', { nodeId: node.nodeId, nodePort: NODE_PORT, controlPort: CONTROL_PORT, publicBaseUrl: node.config().publicBaseUrl, acceptWorkflows, workRunner: Boolean(node.workRunner) })
+log('info', 'agent started', { nodeId: node.nodeId, nodePort: NODE_PORT, controlPort: CONTROL_PORT, publicBaseUrl: node.config().publicBaseUrl, acceptWorkflows, selectionMs: node.config().selectionMs, taskDeadlineMs: node.config().taskDeadlineMs, workRunner: Boolean(node.workRunner) })
 
 let shuttingDown = false
 async function shutdown(signal) {

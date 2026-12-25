@@ -35,6 +35,9 @@ export function formatCatalog(cases, { generatedAt, suiteFilter } = {}) {
     '- 需求编号：REQ-LINK-01、REQ-ROUTE-01..04、REQ-WORK-01、REQ-FILE-01、REQ-AUTH-01..02、REQ-STATE-01、REQ-FAULT-01..02。',
     '- 注意：ROUTE-007 的 workRunner 为测试专用 stub，不是 DSH Agent，仅验证通用 work 的自动路由与产物回传。',
     '- 注意：容器控制面 /lab 接口仅供测试驱动使用，canAccessHuman 固定允许，严禁用于真实环境。',
+    '- 协议版本：节点协议为 PROTOCOL_VERSION=2。任务级 selectionMs 为遴选窗口（源节点节点默认可由 LAB_SELECTION_MS 配置，任务可覆盖）；taskDeadlineMs 为任务总寿命，创建时固化为 spec.expiresAt；offer、accept、attempt 统一按 expiresAt 过期，遴选窗口结束仍无候选时之后第一个 accept 立即授予，expiresAt 到达一律失败为 NO_CANDIDATE_CONNECTED。',
+    '- 广播规则：源节点本机不适合后按 routeHistory 固定广播，目标为全部有地址的关联节点减去路由历史，无 online 过滤、无跳数上限；每跳把自身加入 routeHistory 再转发，按 offerId 去重。',
+    '- 适配推断边界：测试床未注入 fitAssessor，通用 work 走无适配推断的旧本地/广播路径；fitAssessor 的 local/forward 推断边界由产品单测 test/work-routing.test.mjs 覆盖。',
   ]
   if (suiteFilter) lines.push(`- 当前过滤套件：${suiteFilter}`)
   lines.push('')

@@ -35,10 +35,8 @@ function nodeRunArgs({ container, network, alias, volume, image, nodeSpec, runId
     '--env', `LAB_NODE_PORT=${nodePort}`, '--env', `LAB_CONTROL_PORT=${controlPort}`,
     '--env', `LAB_ACCEPT_WORKFLOWS=${(nodeSpec.acceptWorkflows || []).join(',')}`,
   ]
-  if (nodeSpec.acceptDecisionMs !== undefined && nodeSpec.acceptDecisionMs !== null) args.push('--env', `LAB_ACCEPT_DECISION_MS=${nodeSpec.acceptDecisionMs}`)
+  if (nodeSpec.selectionMs !== undefined && nodeSpec.selectionMs !== null) args.push('--env', `LAB_SELECTION_MS=${nodeSpec.selectionMs}`)
   if (nodeSpec.stubWorkRunner) args.push('--env', 'LAB_STUB_WORK_RUNNER=1')
-  if (nodeSpec.maxHops !== undefined) args.push('--env', `LAB_MAX_HOPS=${nodeSpec.maxHops}`)
-  if (nodeSpec.offerTtlMs !== undefined) args.push('--env', `LAB_OFFER_TTL_MS=${nodeSpec.offerTtlMs}`)
   if (nodeSpec.taskDeadlineMs !== undefined) args.push('--env', `LAB_TASK_DEADLINE_MS=${nodeSpec.taskDeadlineMs}`)
   args.push(image)
   return args
@@ -174,6 +172,9 @@ export async function createLab(options) {
     },
     async getSnapshot(alias) {
       return controlFetch(nodes[alias].controlUrl, '/lab/snapshot')
+    },
+    async getEvents(alias) {
+      return controlFetch(nodes[alias].controlUrl, '/lab/events')
     },
     async waitTask(alias, taskId, { timeoutMs = 30000, pollMs = 200 } = {}) {
       const deadline = Date.now() + timeoutMs

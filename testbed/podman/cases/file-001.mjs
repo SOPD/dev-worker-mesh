@@ -8,7 +8,7 @@ export default {
   suites: ['smoke', 'regression', 'full'],
   requirements: ['REQ-FILE-01'],
   purpose: '验证中文文件名和内容的附件经 file-echo 往返后字节和 SHA-256 一致，且下载路由可取回。',
-  preconditions: ['chain3：a-b、b-c 双向关联；仅 c 接受 file-echo。'],
+  preconditions: ['chain3：a-b、b-c 双向关联；仅 c 接受 file-echo；a 的遴选窗口 selectionMs=300ms。'],
   steps: [
     'a 创建带中文附件的 file-echo network 任务。',
     '等待终态并核对输出产物元数据。',
@@ -22,7 +22,7 @@ export default {
   async run(ctx) {
     const lab = await ctx.createLab({
       nodes: {
-        a: { acceptWorkflows: [] },
+        a: { acceptWorkflows: [], selectionMs: 300 },
         b: { acceptWorkflows: [] },
         c: { acceptWorkflows: ['file-echo'] },
       },
@@ -33,7 +33,7 @@ export default {
       title: '文件回显 FILE-001', description: '验证中文文件名附件经 file-echo 往返',
       workflow: 'file-echo', mode: 'network',
       attachments: [{ name: '中文输入.txt', mimeType: 'text/plain; charset=utf-8', dataBase64: b64(inputBuffer) }],
-      offerTtlMs: 6000, taskDeadlineMs: 30000, maxHops: 2,
+      taskDeadlineMs: 30000,
     })
     const task = await lab.waitTask('a', created.taskId, { timeoutMs: 40000 })
     ctx.check('源任务成功', task.status === 'succeeded', JSON.stringify(task.error || null))

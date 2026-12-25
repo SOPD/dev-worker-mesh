@@ -6,7 +6,7 @@ export default {
   suites: ['full'],
   requirements: ['REQ-ROUTE-04'],
   purpose: '验证多个 probe 任务并发时上下文互不串扰，结果与任务一一对应，并记录总耗时和 p95。',
-  preconditions: ['chain3：a-b、b-c 双向关联；仅 c 接受 probe。'],
+  preconditions: ['chain3：a-b、b-c 双向关联；仅 c 接受 probe；a 的遴选窗口 selectionMs=150ms。'],
   steps: [
     '并发提交 6 个 probe 任务，probeReply 各不相同。',
     '等待全部终态，逐任务核对摘要。',
@@ -20,7 +20,7 @@ export default {
   async run(ctx) {
     const lab = await ctx.createLab({
       nodes: {
-        a: { acceptWorkflows: [], acceptDecisionMs: 150 },
+        a: { acceptWorkflows: [], selectionMs: 150 },
         b: { acceptWorkflows: [] },
         c: { acceptWorkflows: ['probe'] },
       },
@@ -35,7 +35,7 @@ export default {
       const task = await lab.createTask('a', {
         title: '并发探测 ROUTE-006-' + index, description: '验证并发 probe 路由互不串扰',
         workflow: 'probe', mode: 'network', probeReply: replies[index],
-        offerTtlMs: 8000, taskDeadlineMs: 30000, maxHops: 2,
+        taskDeadlineMs: 30000,
       })
       replyByTask.set(task.taskId, replies[index])
       created.push(task)

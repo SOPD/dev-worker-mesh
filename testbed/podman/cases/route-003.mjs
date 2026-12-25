@@ -1,41 +1,48 @@
 export default {
   id: 'ROUTE-003',
-  title: 'maxHops=1 时邀请不达远端并结构化失败',
+  title: '广播到达全部关联节点而无候选接受时结构化失败',
   priority: 'P0',
   category: 'route',
   suites: ['smoke', 'regression', 'full'],
   requirements: ['REQ-ROUTE-03'],
-  purpose: '验证邀请 hop 超限时不产生远端任务，源任务因无候选接受而结构化失败。',
-  preconditions: ['chain3：a-b、b-c 双向关联；c 可处理 probe。'],
+  purpose: '验证固定广播下邀请沿路由历史到达全部关联节点（含远端节点），没有任何节点能接受时源任务在任务截止处结构化失败且不产生远端任务。',
+  preconditions: ['chain3：a-b、b-c 双向关联；a、b、c 均不接受 probe；a 的遴选窗口 selectionMs=300ms。'],
   steps: [
-    'a 创建 probe 任务，maxHops=1，较短 offerTtlMs。',
-    '等待任务终态。',
-    '检查 c 任务数量未增加。',
+    '记录 c 的初始任务数量。',
+    'a 创建 probe 任务，任务总寿命 taskDeadlineMs=4s（邀请、接受与执行共用同一截止）；等待任务终态。',
+    '检查各节点 /lab/events 邀请记录与 c 的任务数量。',
   ],
   expected: [
     '源任务 failed，错误码 NO_CANDIDATE_CONNECTED，phase=dispatch。',
+    'b 有该 offerId 的邀请记录并继续转发（routeHistory [a]）；c 有该 offerId 的邀请记录（routeHistory [a,b]）且无更多可转发目标。',
     'c 没有该任务，任务总数不变。',
   ],
+  notes: ['本用例取代旧的超跳数失败场景：当前协议没有跳数上限，邀请按路由历史广播到全部关联节点，失败只由截止时间内有无候选接受决定。'],
   async run(ctx) {
     const lab = await ctx.createLab({
       nodes: {
-        a: { acceptWorkflows: [] },
+        a: { acceptWorkflows: [], selectionMs: 300 },
         b: { acceptWorkflows: [] },
-        c: { acceptWorkflows: ['probe'] },
+        c: { acceptWorkflows: [] },
       },
       links: [['a', 'b'], ['b', 'c']],
     })
     const snapC0 = await lab.getSnapshot('c')
     const created = await lab.createTask('a', {
-      title: '超跳数探测 ROUTE-003',
-      description: 'maxHops=1 时邀请不应到达 c',
+      title: '无候选探测 ROUTE-003',
+      description: '没有节点能接受 probe 时任务应在截止处结构化失败',
       workflow: 'probe', mode: 'network', probeReply: '不应执行',
-      offerTtlMs: 700, taskDeadlineMs: 5000, maxHops: 1,
+      taskDeadlineMs: 4000,
     })
-    const task = await lab.waitTask('a', created.taskId, { timeoutMs: 15000 })
+    const task = await lab.waitTask('a', created.taskId, { timeoutMs: 20000 })
     ctx.check('源任务失败', task.status === 'failed', JSON.stringify(task.error || null))
     ctx.check('错误码 NO_CANDIDATE_CONNECTED', task.error?.code === 'NO_CANDIDATE_CONNECTED', String(task.error?.code))
     ctx.check('失败阶段为 dispatch', task.error?.phase === 'dispatch', String(task.error?.phase))
+    const offerId = task.attempt?.offerId
+    const eventsB = (await lab.getEvents('b')).events || []
+    ctx.check('b 收到该邀请并沿路由历史转发', eventsB.some(event => event.offerId === offerId && event.forwarded && JSON.stringify(event.routeHistory) === JSON.stringify([lab.nodes.a.nodeId])), JSON.stringify(eventsB.map(event => ({ reason: event.reason, history: event.routeHistory }))))
+    const eventsC = (await lab.getEvents('c')).events || []
+    ctx.check('c 经转发收到该邀请（routeHistory [a,b]）', eventsC.some(event => event.offerId === offerId && JSON.stringify(event.routeHistory) === JSON.stringify([lab.nodes.a.nodeId, lab.nodes.b.nodeId])), JSON.stringify(eventsC.map(event => ({ reason: event.reason, history: event.routeHistory }))))
     const snapC = await lab.getSnapshot('c')
     ctx.check('c 没有该任务', !snapC.tasks.some(item => item.taskId === created.taskId))
     ctx.check('c 任务总数不变', snapC.tasks.length === snapC0.tasks.length, `${snapC0.tasks.length} -> ${snapC.tasks.length}`)

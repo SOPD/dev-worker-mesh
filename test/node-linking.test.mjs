@@ -52,8 +52,8 @@ async function startNode(t, name, { acceptWorkflows = [] } = {}) {
   const logger = { info() {}, warn() {} }
   const node = new NodeService({
     rootDir: join(temp, 'node'),
-    defaultConfig: { enabled: true, host: '127.0.0.1', port: 0, offerTtlMs: 5000, taskDeadlineMs: 15000, maxHops: 3, acceptWorkflows },
-    logger, secretStore: secrets, fetchImpl, acceptDecisionMs: 40,
+    defaultConfig: { enabled: true, host: '127.0.0.1', port: 0, selectionMs: 20, taskDeadlineMs: 15000, acceptWorkflows },
+    logger, secretStore: secrets, fetchImpl,
   })
   await node.init()
   const config = new NodeConfiguration({ rootDir: node.rootDir, nodeId: node.nodeId, secretStore: secrets, logger })
@@ -137,7 +137,7 @@ test('单向输入正确口令后双方保存并重连，错误口令和非法�
 
   const created = await a.node.createTask({
     title: '单向关联后的探测', description: '验证双方保存的关联可以直接分派任务', workflow: 'probe', mode: 'network', probeReply: '关联成功',
-    offerTtlMs: 3000, taskDeadlineMs: 6000, maxHops: 1,
+    selectionMs: 20, taskDeadlineMs: 6000,
   })
   const done = await a.node.waitForTask(created.taskId, { timeoutMs: 7000 })
   assert.equal(done.status, 'succeeded', JSON.stringify(done.error))
@@ -204,7 +204,7 @@ test('任务凭据只用于本次尝试，唯一授予后换发且明文不落�
 
   const created = await a.node.createTask({
     title: '临时凭据范围', description: '探测临时凭据', workflow: 'probe', mode: 'network', probeReply: '好',
-    offerTtlMs: 5000, taskDeadlineMs: 15000, maxHops: 1,
+    selectionMs: 20, taskDeadlineMs: 15000,
   })
   await waitUntil(() => a.node.getTask(created.taskId)?.attempt?.grantedNodeId)
   await waitUntil(() => accepted.length === 1)
@@ -245,7 +245,7 @@ test('任务凭据只用于本次尝试，唯一授予后换发且明文不落�
 
   const secondTask = await a.node.createTask({
     title: '另一任务', description: '验证任务范围', workflow: 'probe', mode: 'network', probeReply: '第二',
-    offerTtlMs: 5000, taskDeadlineMs: 15000, maxHops: 1,
+    selectionMs: 20, taskDeadlineMs: 15000,
   })
   await waitUntil(() => a.node.getTask(secondTask.taskId)?.attempt?.grantedNodeId)
   assert.equal((await fetch(a.base + '/api/node/v1/tasks/' + secondTask.taskId, { headers: authorized(attemptToken) })).status, 401)
@@ -272,7 +272,7 @@ test('任务临时凭据过期后关联仍保留并能继续派发新任务', as
 
   const created = await a.node.createTask({
     title: '过期凭据', description: '超过截止时间不完成', workflow: 'probe', mode: 'network', probeReply: '太晚',
-    offerTtlMs: 2000, taskDeadlineMs: 800, maxHops: 1,
+    selectionMs: 20, taskDeadlineMs: 800,
   })
   await waitUntil(() => attemptToken)
   const taskUrl = a.base + '/api/node/v1/tasks/' + created.taskId
@@ -290,7 +290,7 @@ test('任务临时凭据过期后关联仍保留并能继续派发新任务', as
   b.node.executeRemoteTask = originalExecute
   const next = await a.node.createTask({
     title: '过期后的新任务', description: '关联仍可用', workflow: 'probe', mode: 'network', probeReply: '仍可联系',
-    offerTtlMs: 1500, taskDeadlineMs: 4000, maxHops: 1,
+    selectionMs: 20, taskDeadlineMs: 4000,
   })
   const done = await a.node.waitForTask(next.taskId, { timeoutMs: 5000 })
   assert.equal(done.status, 'succeeded', JSON.stringify(done.error))

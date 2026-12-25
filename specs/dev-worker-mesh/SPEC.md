@@ -11,7 +11,7 @@
 - 用户入口可以来自 DSH 会话、QQ/IM 网关或节点任务网页；所有入口共用同一任务服务。
 - 源节点是唯一用户入口、任务写者和结果接收者。任务邀请可以沿动态直连关系多跳转发，但接受、授予、结果和文件必须直连源节点；接收节点保存的是该任务的执行副本（`origin: remote`），不成为新的路由源。
 - 源节点不做 AI 任务拆解；需要拆分时由用户或交互层会话 AI 生成多个独立任务。
-- DSH 是宿主与模型访问适配器：节点核心不依赖 DSH API、QQ 网关或浏览器；DSH 插件负责启动节点服务、注册节点工具/Skill 与提供模型访问；节点通过 DSH Agent（standard preset）执行缺省通用任务。
+- DSH 是宿主与模型访问适配器：节点核心不依赖 DSH API、QQ 网关或浏览器；DSH 插件负责启动节点服务、注册节点工具/Skill 与提供模型访问；节点通过 DSH Agent（standard preset）执行缺省通用任务；适配推断由插件直接调用 DSH LLM 服务的一次单轮、无工具请求完成，不创建 Agent 会话。
 
 ### 节点目录与任务模型
 
@@ -43,6 +43,18 @@
 - `remote/` 保存接收节点执行的任务副本；它的 `task.json`/`state.json` 由接收节点写入并进入任务中心，重启时重新加载；源节点看不到该副本的目录。
 - 先落盘再执行；交付与任务状态独立，交付失败不回滚任务成功状态。
 
+### 术语与路由模型
+
+- **节点**：一个具有独立 `nodeId` 的插件实例。**关联节点**：已交换并保存关联凭据的直接邻居。
+- **源节点**：用户发起任务、保存任务并接收结果的唯一节点。
+- **任务邀请（offer）**：请节点评估是否接受任务的协议消息；收到邀请不等于执行。
+- **候选**：收到有效任务邀请、可以评估是否接受的已关联节点。**执行节点 / 获授节点**：被源节点唯一授予执行权的节点。**中间节点**：收到邀请但本机不适合执行、只按规则继续转发的节点。
+- **路由历史**：当前邀请分支从源节点开始已经经过的节点 ID 集合，含源节点与当前节点，随 offer 包装逐跳传递。
+- **广播目标**：当前全部关联节点（有 `baseUrl`）减去路由历史；不按 `online=false` 排除，没有最大跳数。
+- **广播**：源节点确认本机无法完成后，向全部广播目标并发发送同一任务邀请；最终仍只由一个获授节点执行，不是所有目标都执行，也不在中间节点汇合结果。
+- **本机适配推断**：不调用工具、不做探索，只依据任务与本机生效环境、资源、已发布可用工作流判断 `local`（本机执行）或 `forward`（广播邀请）。
+- **工作流匹配**：本机存在与任务目标匹配的已发布可用工作流；`workflowMatched` 作为提示与展示标志记录，当前不构成代码级硬拦截。
+
 ### 单端口 HTTP 服务与访问策略
 
 人工/节点共用的一个 HTTP 端口，路由分为四组：
@@ -62,8 +74,9 @@
 ### 任务类型与执行路由
 
 - **通用 work 任务（缺省）**：提交只需要标题和描述，不要求 mode、workflow、workflowId、任务类型或执行模板。任务创建时把源节点配置中的 Git 仓库地址（name、kind、locator，不含凭据）快照进 `work.resources`；接收节点执行时再合并自己节点配置的 Git 仓库。节点用宿主 DSH 的 `ctx.agents.create` + `standard` preset 在任务 `workspace/` 下执行；执行器明确返回 `CANNOT_COMPLETE` 时抛 `WORK_CANNOT_HANDLE`，本机没有执行器时为 `WORK_RUNNER_UNAVAILABLE`。完成后收集 `deliverables/` 中最多 20 个文件作为产物；摘要移除工作区绝对路径。
-- **本机优先与自动转发**：work 任务初始标记 `autoRoute` 并启动本机执行；本机成功即结束且不广播。本机不能完成时改记网络调度，沿用节点 offer 协议向已关联节点发邀请；接收节点只要具备 `workRunner` 即可接单。无候选时任务以 `NO_CANDIDATE_CONNECTED` 失败，不生成伪结果。
-- **兼容验证任务**：内置 `probe` 不调用 AI 或外部命令，直接返回文本；`file-echo` 闭环验证输入下载、校验、产物上传和清单核对。两者仅作节点连通性/文件验证，不是普通任务的前置。
+- **插件简报与工作流匹配标志**：worker 单轮任务和 flow 节点提示都注入同一份插件简报，含统一术语、worker 角色、执行节点本机环境/资源/已发布可用工作流摘要、任务的匹配提示，以及不探索、不先调用工具、未匹配时首行 `CANNOT_COMPLETE: 原因` 立即停止、不自行转发广播、不泄露凭据的规则。本机环境摘要由执行节点自己的 `NodeConfiguration.localCapabilityContext()` 从 applied 配置生成，不含凭据、凭据引用、口令或网络地址，不写入任务快照、不随 offer 转发。
+- **本机适配推断、标志与固定广播**：缺省通用 `work` 任务在源节点先注入并调用一次轻量适配推断，输入任务标题/描述与本机能力摘要；只有推断 `local` 才启动本机 worker，`forward` 才按固定目标规则广播邀请。推断错误、超时或输出非法时源任务以 `FIT_ASSESSMENT_FAILED` 失败，不广播。收到 work offer 的节点同样先推断：`local` 才直连源节点接受，`forward` 才继续转发；推断失败时不接单也不转发；没有 `workRunner` 或执行器失败的节点不参与推断且继续转发。源节点 worker 返回 `CANNOT_COMPLETE` 或没有执行器作为兼容兜底仍可触发广播。任务记录 `workflowMatched`（local 或显式工作流任务为 true，forward 暂为 false）、`matchedWorkflowId/matchedWorkflowName`；候选接受时回传自己本机的推断标志，源任务在授予后采用获授候选的结果，远端任务副本只使用候选自己的本机结果。该标志只用于提示/展示，是否执行由 `verdict` 决定，不基于标志做代码硬拦截。推断失败以 `FIT_ASSESSMENT_FAILED` 失败。
+- **兼容验证任务**：内置 `probe` 不调用 AI 或外部命令，直接返回文本；`file-echo` 闭环验证输入下载、校验、产物上传和清单核对。两者仅作节点连通性/文件验证，不是普通任务的前置，也不做适配推断，工作流匹配标志缺省未知。
 - **可选高级工作流**：工作流是可选的高级可复用定义，包含名称、说明、资源范围、权限申请与可选的极简节点树（flow），没有脚本或条件执行模板。flow 节点为 `{name, task, outcomes:[{label, next, newSession}]}`，`next` 为下一节点或 null（结束），可递归嵌套；无 flow 的工作流仍按单轮通用 work 任务执行。按已发布工作流提交的任务经 admission 归一为通用 `work` 任务：资源快照只含工作流选中且仍存在于生效配置中的资源，已发布 flow 随 work 进入任务快照，任务仍是一条普通 NodeService 任务，不新开流程实体或步骤状态机；提交任务的 description 作为启动节点附加输入；执行统一走节点通用 DSH Agent work 执行器，只在当前节点本地执行、不自动转发。
 - **工作流节点流程执行**：首节点新开 session；每个节点给 AI 提供仅对该 Agent 可见的 `dev_worker_workflow_next(conclusion)` 工具，仅按当前节点 outcomes 的 label 匹配并固定第一次有效选择，无效/重复选择不推进；运行器在当前 Agent 轮次与全部子代理结束后才处理选择。选择的结论无 next 或模型没有有效选择时任务自然结束，最后节点回复作为任务 summary，业务“失败”只是普通结论；技术错误与超时保持原失败语义，不触发结论，不自动重试/补选/追问。结论 `newSession=false` 时在同一 session 用下一条用户要求 followup 继续并保留历史；`newSession=true` 时等旧 session 完全结束并释放后新开 session（同任务工作区、模型、standard preset、danger-full-access、DWMWorkspace 归组），新 session 只收到下一节点任务和触发它的结论名，不带旧对话或上一节点回复，跨节点信息通过同一任务工作区的文件传递。整链共享任务 deadline，失败/超时/取消语义沿用原执行器；不是独立工作流运行引擎，不支持并行/汇合/循环、快照版本管理、自动摘要与运行中重试。任务记录携带 `selfChecked`：提交时所选已发布工作流修订存在有效且通过的自检时为 true；自检未执行、未通过或检查失效时任务仍可发起，但不携带已验证动作授权（`admittedPermissions` 为空）且 `selfChecked=false`。
 
@@ -86,7 +99,7 @@ offered -> granted -> result_received -> done | failed
 
 - 同一任务同一时间只允许一个授予；并发接受由源节点同步选择。
 - 已授予节点直接提交结果；源节点先确认文件清单，再标记成功。重复结果按当前尝试幂等处理，其他节点不能提交结果。
-- offer 临时凭据只在 `offerExpiresAt` 前用于接受；授予响应只向获授节点签发 attempt 凭据，覆盖输入下载、产物上传和结果提交；attempt 在 `taskDeadline` 或任务终态后失效，源节点在每次请求时复核。
+- offer 临时凭据、授予响应只向获授节点签发的 attempt 凭据（覆盖输入下载、产物上传和结果提交）、邀请接受与执行截止统一只在 `expiresAt` 前有效；`expiresAt = createdAt + taskDeadlineMs`，在创建时固化到任务 spec，授予响应和 offer 都携带同一截止时间。到达或超过 `expiresAt` 后新邀请/凭据请求一律拒绝，已授予任务以 `EXECUTION_TIMEOUT` 失败；源节点在每次请求时复核。没有独立的 offer 有效期、attempt deadline 或最大跳数。
 - 任务临时凭据明文不进入任务视图、任务目录、日志或普通状态接口。
 - 任务记录携带布尔属性 `selfChecked`，并进入任务读模型、列表、详情、任务邀请与接收节点的任务副本：工作流任务表示提交时所选已发布工作流修订是否存在有效且通过的自检；普通任务表示本节点自检是否完成（节点配置自检通过且可启动）。
 - 默认不自动重试获授后失败的任务；由用户或会话 AI 决定是否创建新任务。
@@ -97,10 +110,11 @@ offered -> granted -> result_received -> done | failed
 
 - 节点互联口令只用于发起关联：一方输入对方地址和互联口令后，双方交换独立关联凭据并保存对方，另一方向无需重复发起。
 - 节点启动并完成监听后，尝试用已保存的关联凭据连接已保存节点；双方可以同时拨号，不要求固定发起方。
-- 源节点向直接邻居发送任务邀请，包装中记录 `hopCount` 和 `previousHop`；节点按 `offerId` 去重，检查邀请过期和最大跳数；不执行的节点只把原邀请继续转发给其他直接邻居。
+- 源节点向广播目标发送任务邀请，包装为 `{ routeHistory: [源节点 ID] }`；收到邀请的节点校验 `routeHistory` 为非空、去重合法 UUID 数组，要求末项与认证来源节点一致；若包含本节点则忽略。处理节点把自己的 nodeId 加入历史后再计算广播目标，只向未在历史中的直接关联节点继续转发同一 offer。节点按 `offerId` 去重，`seenOffers` 同样以 `expiresAt` 过期。`online=false` 不作为排除条件；缺少出站关联凭据只记录警告并跳过该目标。
 - 候选节点必须直连源节点，只有连接成功并收到授予后才执行；中间节点不接触结果和产物。
-- 任务 offer 携带任务 `selfChecked`；候选节点 POST accept 时除 `offerId`、`attemptId`、`nodeId`、`baseUrl`、`peerToken` 外自报自身当前自检完成状态 `selfChecked`，accept 请求超时跟随 offer 剩余有效期（剩余时间加 5 秒余量），不会在等待授予时提前断开；源节点候选选择窗口默认覆盖 offer 的完整剩余有效期：最早到达且自报 `selfChecked=true` 的候选到达即获授；尚无自报完成自检的候选时，窗口结束（默认即 offer 有效期结束）再选择，窗口内最早到达的 `selfChecked=true` 优先，否则按到达顺序授予最早等待者；只有显式配置更短的 `acceptDecisionMs` 才提前结束偏好等待；授予后任务记录更新为获授候选上报的 `selfChecked`；候选自报是偏好信息，不是源节点对候选的远端验证，不提供传输加密或新的信任边界，授予仍唯一，凭据生命周期、失败不自动重试与 offer 有效期不变。
-- `offerExpiresAt` 限制传播和接受窗口：邀请有效期由 `offerTtlMs` 决定，默认 5 分钟，可按任务或节点配置，最大 24 小时；`taskDeadline` 限制任务完成时间，默认 2 小时。源节点在最终接受和结果阶段再次校验，节点时钟误差不能使过期任务成功执行。offer 有效期内到达并排队等待授予的候选，即使等待窗口延伸到到期，也在到期时按选择规则获授，不被误判为过期或无人接单；到期后新到达的 accept 被拒绝；有效期内没有任何候选尝试时，offer 到期以 `NO_CANDIDATE_CONNECTED` 失败。
+- 任务 offer 携带任务 `selfChecked`；候选节点 POST accept 时除 `offerId`、`attemptId`、`nodeId`、`baseUrl`、`peerToken` 外自报自身当前自检完成状态 `selfChecked`，work 候选还回传自己本机推断的 `workflowMatched/matchedWorkflowId/matchedWorkflowName`。accept 请求超时跟随邀请剩余有效期（剩余时间加 5 秒余量），不会在等待授予时提前断开。
+- 遴选时间 `selectionMs` 默认 30000ms（节点配置或任务覆盖，允许 0，最大 24 小时）；派发时 `selectionDeadline = min(派发时刻 + selectionMs, expiresAt)`。`selectionDeadline` 之前到达的 accept 全部排队，不提前授予；到点有候选时按 `selfChecked=true` 优先、否则最早到达唯一授予，其余返回 409 `ALREADY_GRANTED`。到点没有候选则继续等待；超过 `selectionDeadline` 且未到 `expiresAt` 时，第一个到达的有效 accept 立即获授，其后拒绝。到 `expiresAt` 仍未授予则废弃等待并以 `NO_CANDIDATE_CONNECTED` 失败。候选自报是偏好信息，不是源节点对候选的远端验证，不提供传输加密或新的信任边界，授予仍唯一，失败不自动重试。
+- 任务过期 `taskDeadlineMs` 默认 2 小时（最小 100ms），创建时固化 `expiresAt`；到期后邀请被丢弃、凭据失效、排队候选被拒绝、已授予任务失败。没有独立 offer 截止。源节点在最终接受和结果阶段再次校验，节点时钟误差不能使过期任务成功执行。
 - 节点协议按路由分别校验：`identity`/`offers` 使用活跃的节点关联凭据，`peers/join` 使用节点互联口令，accept 使用 offer 凭据，任务详情、文件和结果使用 attempt 凭据；人工网页访问口令不能访问节点协议。
 
 ### 节点配置与工作流配置
@@ -117,12 +131,13 @@ offered -> granted -> result_received -> done | failed
 
 ### 失败处理与交互层职责
 
-源节点返回结构化错误，不生成任务拆解：`NO_CANDIDATE_CONNECTED`、`EXECUTION_FAILED`、`EXECUTION_TIMEOUT`、`RESULT_ARTIFACT_MISSING` / `RESULT_ARTIFACT_MISMATCH`。DSH 会话、QQ 会话 AI 和网页可以根据错误码建议用户补充描述、拆成多个独立任务、检查节点可达性或调整期限。多个独立任务仅由交互层通过 `requestId` 关联，不进入节点协议父子任务模型。
+源节点返回结构化错误，不生成任务拆解：`FIT_ASSESSMENT_FAILED`、`NO_CANDIDATE_CONNECTED`、`EXECUTION_FAILED`、`EXECUTION_TIMEOUT`、`RESULT_ARTIFACT_MISSING` / `RESULT_ARTIFACT_MISMATCH`。适配推断失败不广播；没有广播目标时立即以 `NO_CANDIDATE_CONNECTED` 失败；有目标但到期无人获授或没有候选接受时同样以 `NO_CANDIDATE_CONNECTED` 失败。DSH 会话、QQ 会话 AI 和网页可以根据错误码建议用户补充描述、拆成多个独立任务、检查节点可达性或调整期限。多个独立任务仅由交互层通过 `requestId` 关联，不进入节点协议父子任务模型。
 
 ### 可维护性边界
 
-- 核心对象与状态机位于 `lib/node-service.mjs`，不依赖 DSH、QQ 或浏览器。
-- 通用任务执行器位于 `lib/dsh-work-runner.mjs`，是节点核心的可注入适配器，工作流节点流程推进也在该文件；节点核心在无执行器时把任务视为本机不能处理并自动转发，任务记录不携带模型凭据。
+- 核心对象与状态机位于 `lib/node-service.mjs`，不依赖 DSH、QQ 或浏览器；固定广播目标计算 `computeBroadcastTargets(peers, routeHistory)`、统一截止判断、遴选队列与适配推断钩子都在该核心或纯函数中；适配推断钩子可注入，核心不直接调用模型。
+- 通用任务执行器位于 `lib/dsh-work-runner.mjs`，是节点核心的可注入适配器，工作流节点流程推进也在该文件；每次任务运行前由执行节点读取本机能力快照，并把插件简报注入单轮任务或 flow 节点提示；节点核心在无执行器时把任务视为本机不能处理并自动转发，任务记录不携带模型凭据。
+- 轻量适配推断适配器位于 `lib/dsh-fit-assessor.mjs`，由插件装配成 `fitAssessor` 注入；它直接调用 DSH LLM 服务的单轮 `stream`，不传工具、不创建 Agent 会话，超时/模型错误/非法 JSON/非法字段均以 `FIT_ASSESSMENT_FAILED` 抛错，不在此做匹配工作流的二次硬校验。术语与提示简报的单一代码源位于 `lib/mesh-briefing.mjs`，本机能力安全快照由 `NodeConfiguration.localCapabilityContext()` 从 applied 配置生成。
 - DWMWorkspace 工作区管理位于 `lib/dwm-workspace.mjs`：幂等创建与任务会话归组，失败只 warn，不阻断任务执行与插件加载。
 - HTTP 解析与节点协议位于 `lib/node-http.mjs`，统一任务投影与文件解析位于 `lib/task-center.mjs`，网页界面位于 `lib/web/`，DSH 面板位于 `client.js`。
 - 工具定义位于 `lib/node-tools.mjs`，DSH 只做适配。
@@ -139,6 +154,7 @@ offered -> granted -> result_received -> done | failed
 - 不做多跳结果/文件中继。
 - 不做中间节点拆任务或权限提升。
 - 不做全局能力目录。
+- 不内置协作网络拓扑探测、聚合或专用工作流；适配推断与固定广播不执行多节点结果汇总。
 - 不做每任务独立端口。
 - 工作流节点流程不做并行/汇合/循环、快照版本管理、自动摘要与运行中重试，不是独立工作流运行引擎。
 - 不把 DSH 或 QQ 凭据写入任务、报告或节点协议。
@@ -175,15 +191,17 @@ offered -> granted -> result_received -> done | failed
 **可验收结果**：
 
 - 动态直连成功后双方保存节点，重启后加载并重连；
-- 邀请携带源、时间、邀请截止、任务截止、最大跳数与转发包装，offer 携带任务 `selfChecked`；邀请有效期默认 5 分钟（`offerTtlMs`，可按任务或节点配置，最大 24 小时），任务截止默认 2 小时（`taskDeadlineMs`）；按 `offerId` 去重，做过期与跳数检查；
-- 候选必须直连源节点才能接受；候选 accept 时自报自身当前自检完成状态 `selfChecked`，accept 请求超时跟随 offer 剩余有效期（剩余时间加 5 秒余量）；源节点候选选择窗口默认覆盖 offer 的完整剩余有效期：最早到达且自报 `selfChecked=true` 的候选到达即获授，尚无自报完成自检的候选时窗口结束（默认即 offer 有效期结束）再选择，窗口内最早到达的 `selfChecked=true` 优先，否则按到达顺序授予；只有显式配置更短的 `acceptDecisionMs` 才提前结束偏好等待；授予仍唯一；
-- 执行节点直接向源节点文件接口上传产物并提交结果；源节点校验清单后完成；
-- offer 有效期（默认 5 分钟，可配置）内没有任何候选尝试时返回 `NO_CANDIDATE_CONNECTED`；有效期内已排队等待授予的候选在到期时仍按规则获授，到期后新到达的 accept 被拒绝；获授后失败不自动重试、不自动新建任务；
-- 过期邀请返回 EXPIRED，不接受也不继续转发。
+- 源节点确认本机无法完成后才广播：没有匹配工作流/本机不适合时按固定程序逻辑计算广播目标，向当前全部有关联地址的节点减去路由历史并发同一 offer；离线节点仍可成为目标，缺少出站凭据只警告跳过，没有最大跳数；节点按 `offerId` 去重，历史包含本节点时不再处理；
+- 每个中间节点把自己的 nodeId 加入路由历史再转发给未在历史中的直接关联节点；环状、全连通或多分支拓扑不会回到已访问节点；同一 offerId 经不同分支再次到达时不再处理；
+- 邀请包装只记录 `routeHistory`，offer 携带源、任务、统一截止 `expiresAt`、任务 `selfChecked` 与当前任务标志；协议版本 2；任务截止 `taskDeadlineMs` 默认 2 小时（`expiresAt = createdAt + taskDeadlineMs`），`selectionMs` 默认 30000ms（可按节点或任务覆盖）；没有 `offerTtlMs`、`maxHops`、`hopCount`、`previousHop`、`offerExpiresAt` 或 `acceptDecisionMs`；
+- 遴选截止前到达的候选全部排队，到 `selectionDeadline` 按 `selfChecked=true` 优先、否则最早到达唯一授予，其余拒绝；到点无候选则继续等待，超过遴选时间后第一个到达的有效 accept 立即获授、其后拒绝；
+- 候选必须直连源节点才能接受；候选 accept 时自报自身当前自检完成状态 `selfChecked`，accept 请求超时跟随 offer 剩余有效期（剩余时间加 5 秒余量）；授予后任务记录更新为获授候选上报的 `selfChecked`；授予仍唯一；
+- 执行节点直接向源节点文件接口上传产物并提交结果；源节点校验清单后完成；获授后失败不自动重试、不自动新建任务；
+- offer 临时凭据、attempt 凭据、邀请接受与执行截止全部以同一个 `expiresAt` 判断；到达或超过该时间邀请被丢弃、新 accept 被拒绝、已排队候选全部废弃、已授予任务以 `EXECUTION_TIMEOUT` 失败；有效期内无人获授时以 `NO_CANDIDATE_CONNECTED` 失败；没有可发送目标时立即失败。
 
 **场景故事与测试**：
 
-- 多跳转发与超跳数失败、过期邀请、并发接受唯一授予、offer/accept 的 `selfChecked` 与偏好授予、候选选择窗口默认覆盖 offer 有效期与到期竞态授予、文件直连回传、获授失败后不自动重试 → `test/node-network.test.mjs`
+- 多跳转发与整条路由历史排除、回环/跨链接不重发、离线关联目标、缺少凭据/地址、无目标立即失败、过期邀请丢弃、统一 `expiresAt` 凭据与执行失败、遴选窗口内排队与到点授予的 `selfChecked` 偏好、窗口结束后先到先得、并发唯一授予、到期竞态、适配 local/forward/error 与候选误转发（`SOURCE_UNREACHABLE` 不广播）、文件直连回传、获授失败后不自动重试 → `test/node-network.test.mjs`
 
 ### 3. 节点协议鉴权：互联口令、关联凭据与任务临时凭据
 
@@ -211,7 +229,8 @@ offered -> granted -> result_received -> done | failed
 
 **可验收结果**：
 
-- 两端列出全部本机节点任务与接收的远端任务（带“接收的远端任务”标签、来源节点与执行位置），任务列表与详情携带 `selfChecked`，按创建时间倒序；
+- 两端列出全部本机节点任务与接收的远端任务（带“接收的远端任务”标签、来源节点与执行位置），任务列表与详情携带 `selfChecked` 与工作流匹配三态：`workflowMatched`（true / false / null 未评估）、`matchedWorkflowName` 与可选 `workflowMatchLabel`，按创建时间倒序；
+- 网页与 DSH 面板的任务列表和详情对有匹配的本地/获授节点推断标志显示“工作流匹配”徽标并可展示匹配已发布工作流名称，false 显示低强调“未匹配工作流”，null 不显示；该标志只用于提示、搜索与展示，不拦截执行；
 - 支持按任务号、标题、描述或来源节点搜索，按状态组筛选；显示总数、筛选计数与空态提示；
 - 详情展示标题、类型、状态、入口、来源/执行位置、时间、说明、结果摘要、错误与文件清单；
 - 文件下载走统一鉴权（网页用人工访问口令，DSH 用宿主登录态），流式响应且不暴露磁盘路径；
@@ -220,9 +239,9 @@ offered -> granted -> result_received -> done | failed
 
 **场景故事与测试**：
 
-- 读模型字段归一与脱敏、搜索与状态筛选、下载鉴权与 Range、旧任务号 TASK_NOT_FOUND → `test/task-center.test.mjs`
-- 网页单页、深链、登录保护与刷新反馈 → `test/web-task-center.test.mjs`
-- DSH 面板任务中心页签与统一任务 RPC → `test/client-panel.test.mjs`
+- 读模型字段归一与脱敏、工作流匹配三态/名称截断/搜索、搜索与状态筛选、下载鉴权与 Range、旧任务号 TASK_NOT_FOUND → `test/task-center.test.mjs`
+- 网页单页、深链、登录保护与刷新反馈、任务卡片与详情工作流匹配三态徽标 → `test/web-task-center.test.mjs`
+- DSH 面板任务中心页签、统一任务 RPC 与工作流匹配三态展示 → `test/client-panel.test.mjs`
 
 ### 5. 节点配置与自检
 
@@ -250,7 +269,7 @@ offered -> granted -> result_received -> done | failed
 - 草稿可自由保存但不能执行；编辑形成新修订且不影响已发布版本；发布不要求自检通过，界面在发布前自动保存当前草稿；
 - 权限由节点上限与工作流申请求交，只能收窄；节点禁止某动作时任何工作流不能自行开启取得；
 - 必需能力缺失或不可用、节点、资源或凭据变化使旧检查失效时，发布与发起任务不受阻止，但不再记录已验证授权快照；
-- 工作流任务经 admission 归一为通用 `work` 任务，资源快照只含工作流选中且仍存在于生效配置中的资源，只本地执行、不自动转发；任务记录固定发布修订，并携带 `selfChecked` 与授权快照（自检通过时为已验证的 `effectivePermissions`，否则 `admittedPermissions` 为空且 `selfChecked=false`）；
+- 工作流任务经 admission 归一为通用 `work` 任务，资源快照只含工作流选中且仍存在于生效配置中的资源，只本地执行、不自动转发；任务记录固定发布修订、`workflowMatched=true` 与 `matchedWorkflowId/matchedWorkflowName`，并携带 `selfChecked` 与授权快照（自检通过时为已验证的 `effectivePermissions`，否则 `admittedPermissions` 为空且 `selfChecked=false`）；flow 节点提示同样注入插件简报；
 - 工作流定义可含可选 flow 节点树：编辑器“节点流程”区在新建工作流时默认根节点且只有结论“完成”（无后续节点）；节点可递归添加下一节点、每条结论可填名称、有下一节点时可勾选“独立新 session”；可添加/删除结论（界面至少保留一条，不是运行时校验）、移除下一节点；不增加节点/树结构校验或新的发布阻断；
 - 带 flow 的任务在准入时由已发布 flow 随 work 进入任务快照，任务仍是一条普通 NodeService 任务，不新开流程实体或步骤状态机；提交任务的 description 作为启动节点附加输入；
 - 执行由 AI 结论推进：每个节点给 AI 提供仅对该 Agent 可见的 `dev_worker_workflow_next(conclusion)` 工具，仅按当前节点结论 label 匹配并固定第一次有效选择，无效/重复结论不推进；运行器在当前 Agent 轮次与全部子代理结束后才处理选择；结论无 next 或没有有效选择时任务自然结束，最后节点回复作为 summary，业务“失败”只是普通结论；技术错误与超时保持原失败语义，不触发结论，不自动重试/补选/追问；
@@ -266,24 +285,30 @@ offered -> granted -> result_received -> done | failed
 - flow 随 work 快照进入任务并原样转发给执行节点、无 flow 任务不受影响 → `test/work-routing.test.mjs`
 - flow 执行：同 session followup 续跑、独立新 session 切换、自然结束与最后节点 summary、无效结论不推进、结论工具的 Agent 作用域、技术错误维持原失败语义 → `test/flow-work-runner.test.mjs`
 
-### 7. 通用 work 任务：本机优先与自动转发
+### 7. 通用 work 任务：本机适配推断、工作流匹配与固定广播
 
-**用户场景**：用户只填标题和描述提交通用任务；本机 DSH Agent 先尝试执行，本机做不了或没有执行器时自动转发给已关联节点；执行节点回传摘要与产物。
+**用户场景**：用户只填标题和描述提交通用任务；源节点先依据本机生效环境、资源与已发布可用工作流做单轮无工具轻量推断，只有找到匹配工作流且本机适合时才在本机执行，否则按固定路由规则向已关联节点广播任务邀请；候选节点先做同样的本机推断，适合才接单，不适合继续按历史转发或由更远节点接单；获授执行节点回传摘要与产物。
 
 **可验收结果**：
 
-- 提交只要求 `title` 与 `description`；不出现 mode、workflow、workflowId、任务类型或执行模板；
-- 本机成功即结束且不广播；本机返回 `CANNOT_COMPLETE` 或没有执行器时才发邀请；
-- 无候选接单时任务以 `NO_CANDIDATE_CONNECTED` 失败，不伪造结果；
+- 提交只要求 `title` 与 `description`，可选 `selectionMs`、`taskDeadlineMs`；不出现 mode、workflow、workflowId、任务类型或执行模板；
+- 源节点对缺省 work 任务先推断：输入仅任务标题/描述与本机安全能力摘要（环境、资源允许/已验证动作、已发布可用工作流），不调用工具、不创建 Agent 会话；只有存在与目标匹配的已发布可用工作流且环境资源支持时 `verdict=local` 与 `workflowMatched=true`，否则 `forward`；推断说 `local` 才本机执行，`forward` 才广播，推断失败任务 `FIT_ASSESSMENT_FAILED` 且不广播；未知/没有匹配时不因存在通用 worker 或任意资源就判本机执行；
+- 插件简报注入单轮 work 与 flow 节点提示，含术语、本机环境/资源和已发布工作流摘要、匹配标志提示、不探索不先调用工具、未匹配时首行 `CANNOT_COMPLETE: 原因` 立即停止、不自行转发广播和不泄露凭据的规则；本机环境摘要只由执行节点自己提供，不随 offer、不落任务快照；所有 worker 提示完整保留最长 20000 字任务描述，默认提示预算 48000 字符并保护尾部规则；
+- `workflowMatched`（boolean，可缺省）只是提示/展示标志，不基于它做硬拦截；`verdict` 才决定执行还是广播；显式工作流任务记 true，内置 probe/file-echo 不推断、未知；
+- 本机推断 `local` 并成功时任务结束且不广播；`forward` 时立即按 `全部关联节点 − 路由历史` 广播；本机 worker 返回 `CANNOT_COMPLETE` 或没有执行器仍作为兜底广播；无目标立即失败，有过目标但到期无人获授或无人接受以 `NO_CANDIDATE_CONNECTED` 失败，不伪造结果；
+- 源节点与候选节点的推断失败都不广播/不接单不转发；候选 `local` 但源节点不可达时返回 `SOURCE_UNREACHABLE`，不得落入转发；候选 `forward` 才加入历史并继续转发；
+- 候选接单时回传本机推断的 `workflowMatched/matchedWorkflowId/matchedWorkflowName`，授予后源任务标志跟随获授候选；接收节点远端任务副本使用候选本机结果；工作流匹配与匹配工作流名在两端口任务中心按三态展示；
 - 任务携带源节点 Git 仓库地址（不含凭据），接收节点合并自己配置的 Git 仓库；
 - 接收节点写入 `remote/<sourceNodeId>/<taskId>/`，任务中心可列出、查看并下载产物；重启后可读；旧格式远端状态以占位标题展示且不视为完成；
-- 执行器摘要不回显内部工作区绝对路径。
+- 执行器摘要不回显内部工作区绝对路径；模板化任务描述与任务快照不受适配推断摘要影响。
 
 **场景故事与测试**：
 
-- 本机成功不广播、自动转发与唯一授予、接收任务可见与持久化、无候选失败 → `test/work-routing.test.mjs`
-- 提示构建（Git 资源与 CANNOT_COMPLETE 约定）与摘要脱敏 → `test/dsh-work-runner.test.mjs`
-- 任务页三页签、按需展开的标题/描述提交表单与 needs_info 分面 → `test/client-panel.test.mjs`
+- 本机推断 local 标志记录并执行不广播、源节点 forward 广播、候选 local 接单与标志回传、推断失败不广播、候选 forward 多跳继续广播、候选推断失败不接单不转发、本机兼容兜底、唯一授予、接收任务可见与持久化、无候选失败 → `test/work-routing.test.mjs` 与 `test/node-network.test.mjs`
+- 单轮无工具适配推断、合法 local/forward 解析、非法输出/超时/模型与快照错误、扫描输入不含凭据 → `test/fit-assessor.test.mjs`
+- 单元提示构建（插件简报、本机环境/资源/工作流摘要、匹配标志仅提示、未匹配即停且不探索、20000 字描述与尾部规则预算）、flow 节点简报与摘要脱敏 → `test/dsh-work-runner.test.mjs`、`test/flow-work-runner.test.mjs`
+- 本机安全能力快照来自 applied 配置、无凭据/IP 或凭据引用 → `test/node-configuration.test.mjs`
+- 任务页三页签、按需展开的标题/描述提交表单、needs_info 分面与工作流匹配三态展示 → `test/client-panel.test.mjs`
 
 ### 8. DWMWorkspace 任务会话归组
 

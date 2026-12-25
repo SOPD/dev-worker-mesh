@@ -8,7 +8,7 @@ export default {
   suites: ['regression', 'full'],
   requirements: ['REQ-WORK-01', 'REQ-ROUTE-04'],
   purpose: '验证通用 work 在本机无执行器时自动转发到有 stub 执行器的节点，并正确回传摘要和产物。',
-  preconditions: ['chain3：a-b、b-c 双向关联；a、b 无 workRunner；c 启用 LAB_STUB_WORK_RUNNER stub。'],
+  preconditions: ['chain3：a-b、b-c 双向关联；a、b 无 workRunner；c 启用 LAB_STUB_WORK_RUNNER stub；a 的遴选窗口 selectionMs=200ms。'],
   steps: [
     'a 仅提交标题与描述（默认 workflow=work，不显式 mode）。',
     '等待终态并核对自动转发、授予、摘要与产物。',
@@ -19,17 +19,17 @@ export default {
     '摘要含 stub-work-runner 标记，产物内容等于 stub-work-runner:<taskId>。',
     'b 无该任务记录。',
   ],
-  notes: ['本用例 workRunner 为测试 stub，仅验证通用 work 的自动路由与产物回传链路，不是 DSH Agent 真实执行。'],
+  notes: ['本用例 workRunner 为测试 stub，仅验证通用 work 的自动路由与产物回传链路，不是 DSH Agent 真实执行。', '测试床未注入 fitAssessor，通用 work 走无适配推断的旧本地/广播路径；fitAssessor 推断边界由产品单测 test/work-routing.test.mjs 覆盖。'],
   async run(ctx) {
     const lab = await ctx.createLab({
       nodes: {
-        a: { acceptWorkflows: [], acceptDecisionMs: 200 },
+        a: { acceptWorkflows: [], selectionMs: 200 },
         b: { acceptWorkflows: [] },
         c: { acceptWorkflows: [], stubWorkRunner: true },
       },
       links: [['a', 'b'], ['b', 'c']],
     })
-    const created = await lab.createTask('a', { title: '通用 work 自动转发 ROUTE-007', description: '源与中继无 workRunner，仅 c 有 stub workRunner', offerTtlMs: 8000, taskDeadlineMs: 30000 })
+    const created = await lab.createTask('a', { title: '通用 work 自动转发 ROUTE-007', description: '源与中继无 workRunner，仅 c 有 stub workRunner', taskDeadlineMs: 30000 })
     const task = await lab.waitTask('a', created.taskId, { timeoutMs: 30000 })
     ctx.check('源任务成功', task.status === 'succeeded', JSON.stringify(task.error || null))
     ctx.check('任务模式转为 network', task.mode === 'network', String(task.mode))

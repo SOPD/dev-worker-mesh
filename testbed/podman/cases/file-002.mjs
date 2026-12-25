@@ -9,7 +9,7 @@ export default {
   suites: ['full'],
   requirements: ['REQ-FILE-01'],
   purpose: '验证空文件、1 字节、1MiB 随机二进制和 Unicode 文件名的回显边界，以及 Range、HEAD 下载。',
-  preconditions: ['chain3：a-b、b-c 双向关联；仅 c 接受 file-echo。'],
+  preconditions: ['chain3：a-b、b-c 双向关联；仅 c 接受 file-echo；a 的遴选窗口 selectionMs=300ms。'],
   steps: [
     'a 创建一个携带 4 个附件的 file-echo network 任务。',
     '逐附件核对输出大小、sha256 与下载内容。',
@@ -24,7 +24,7 @@ export default {
   async run(ctx) {
     const lab = await ctx.createLab({
       nodes: {
-        a: { acceptWorkflows: [] },
+        a: { acceptWorkflows: [], selectionMs: 300 },
         b: { acceptWorkflows: [] },
         c: { acceptWorkflows: ['file-echo'] },
       },
@@ -41,7 +41,7 @@ export default {
     const created = await lab.createTask('a', {
       title: '文件边界 FILE-002', description: '空文件、1 字节、1MiB 随机二进制与 Unicode 文件名',
       workflow: 'file-echo', mode: 'network', attachments,
-      offerTtlMs: 8000, taskDeadlineMs: 60000, maxHops: 2,
+      taskDeadlineMs: 60000,
     })
     const task = await lab.waitTask('a', created.taskId, { timeoutMs: 90000 })
     ctx.check('源任务成功', task.status === 'succeeded', JSON.stringify(task.error || null))

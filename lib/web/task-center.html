@@ -38,7 +38,7 @@
         <div>
           <p class="eyebrow">任务中心</p>
           <h1>节点任务</h1>
-          <p class="lead">查看节点任务的状态、结果与文件。发布任务只需标题和描述：默认在本机隔离工作区执行，本机无法完成时自动邀请已关联节点接手。</p>
+          <p class="lead">查看节点任务的状态、结果与文件。发布任务只需标题和描述：节点先做本机轻量适配判断，本机适合且有匹配的已发布工作流时在本机隔离工作区执行，否则自动向已关联节点广播邀请。</p>
         </div>
         <div class="heading-actions">
           <button id="open-composer" type="button" class="btn primary" aria-expanded="false" aria-controls="task-composer">发布任务</button>
@@ -52,7 +52,7 @@
         <div class="panel-head">
           <div>
             <h2 id="composer-title">发布新任务</h2>
-            <p class="hint">只需填写标题和描述。任务默认在本机隔离工作区执行；本机无法完成时自动邀请已关联节点接手，结果回传发起节点。</p>
+            <p class="hint">只需填写标题和描述。节点先做本机轻量适配判断；本机不适合或没有匹配工作流时自动向已关联节点广播邀请，结果回传源节点。</p>
           </div>
         </div>
         <form id="task-form" class="form-grid" novalidate>

@@ -30,12 +30,11 @@ async function startNode(t, name) {
     rootDir: join(temp, 'node'),
     defaultConfig: {
       enabled: true, host: '127.0.0.1', port: 0,
-      offerTtlMs: 1200, taskDeadlineMs: 15000, maxHops: 2,
+      selectionMs: 20, taskDeadlineMs: 15000,
       acceptWorkflows: ['probe', 'work'],
     },
     logger: { info() {}, warn() {} },
     secretStore: secrets,
-    acceptDecisionMs: 40,
   })
   await node.init()
   const router = new NodeRequestRouter({ nodeService: node, canAccessHuman: async () => true })
@@ -184,7 +183,7 @@ test('本机可以完成时不向节点广播，也不产生远端任务', async
 test('本机失败且没有候选接单时保持失败，不伪造成功', async t => {
   const a = await startNode(t, 'alone')
   a.node.workRunner = async () => { throw cannotHandle() }
-  const created = await a.node.createTask({ title: '孤立打包', description: '打包 Linux 版客户端', offerTtlMs: 200 })
+  const created = await a.node.createTask({ title: '孤立打包', description: '打包 Linux 版客户端' })
   const task = await a.node.waitForTask(created.taskId, { timeoutMs: 5000 })
   assert.equal(task.status, 'failed')
   assert.equal(task.error.code, 'NO_CANDIDATE_CONNECTED')
@@ -239,4 +238,144 @@ test('无 flow 的普通任务 work.flow 为 null 且任务快照不含 flow 字
   assert.equal(calls[0].flow, null)
   const stored = JSON.parse(await readFile(join(a.node.tasksDir, created.taskId, 'task.json'), 'utf8'))
   assert.equal('flow' in stored.work, false)
+})
+
+test('源节点适配推断 local 时记录匹配工作流并本机执行，不向已关联节点广播', async t => {
+  const a = await startNode(t, 'fit-local-a')
+  const b = await startNode(t, 'fit-local-b')
+  const assessed = []
+  const calls = []
+  let peerCalls = 0
+  a.node.fitAssessor = async input => {
+    assessed.push(input)
+    return { verdict: 'local', workflowMatched: true, matchedWorkflowId: 'wf-local', matchedWorkflowName: '本地检查流程', reason: '工作流与资源匹配' }
+  }
+  a.node.workRunner = async work => { calls.push(work); return { summary: '本机匹配后完成', artifacts: [] } }
+  b.node.workRunner = async () => { peerCalls++; return { summary: '不应在远端执行', artifacts: [] } }
+  await a.node.addPeer(b.base, b.linkToken)
+
+  const created = await a.node.createTask({ title: '检查本地仓库', description: '按匹配的本地流程检查仓库' })
+  const task = await a.node.waitForTask(created.taskId)
+  assert.equal(task.status, 'succeeded')
+  assert.equal(task.mode, 'local')
+  assert.equal(task.attempt, null)
+  assert.equal(task.workflowMatched, true)
+  assert.equal(task.matchedWorkflowId, 'wf-local')
+  assert.equal(task.matchedWorkflowName, '本地检查流程')
+  assert.equal(assessed.length, 1)
+  assert.equal(assessed[0].title, '检查本地仓库')
+  assert.equal(assessed[0].workflow, 'work')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].workflowMatched, true)
+  assert.equal(calls[0].matchedWorkflowName, '本地检查流程')
+  assert.equal(peerCalls, 0)
+  assert.equal((await b.node.listTasks()).some(item => item.taskId === task.taskId), false)
+})
+
+test('源节点推断 forward 时广播，候选本机匹配后接单并回传工作流匹配标志', async t => {
+  const a = await startNode(t, 'fit-forward-a')
+  const b = await startNode(t, 'fit-forward-b')
+  let sourceCalls = 0
+  const assessments = []
+  let remoteWork = null
+  a.node.fitAssessor = async () => ({ verdict: 'forward', workflowMatched: false, reason: '源节点没有匹配工作流' })
+  a.node.workRunner = async () => { sourceCalls++; return { summary: '不应在源节点执行', artifacts: [] } }
+  b.node.fitAssessor = async input => {
+    assessments.push(input)
+    return { verdict: 'local', workflowMatched: true, matchedWorkflowId: 'wf-remote', matchedWorkflowName: '远端构建流程', reason: '远端工作流与资源匹配' }
+  }
+  b.node.workRunner = async work => { remoteWork = work; return { summary: '远端匹配后完成', artifacts: [] } }
+  await a.node.addPeer(b.base, b.linkToken)
+
+  const created = await a.node.createTask({ title: '打包测试版本', description: '按本机匹配的已发布工作流打包' })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 5000 })
+  assert.equal(task.status, 'succeeded', JSON.stringify(task.error))
+  assert.equal(task.mode, 'network')
+  assert.equal(task.workflowMatched, true)
+  assert.equal(task.matchedWorkflowId, 'wf-remote')
+  assert.equal(task.matchedWorkflowName, '远端构建流程')
+  assert.equal(task.attempt.grantedNodeId, b.node.nodeId)
+  assert.equal(sourceCalls, 0)
+  assert.equal(assessments.length, 1)
+  assert.equal(assessments[0].title, '打包测试版本')
+  assert.equal(remoteWork.description, '按本机匹配的已发布工作流打包')
+  assert.equal(remoteWork.workflowMatched, true)
+  assert.equal(remoteWork.matchedWorkflowName, '远端构建流程')
+  const remote = (await b.node.listTasks()).find(item => item.taskId === task.taskId)
+  assert.equal(remote.origin, 'remote')
+  assert.equal(remote.workflowMatched, true)
+  assert.equal(remote.matchedWorkflowId, 'wf-remote')
+  assert.equal(remote.matchedWorkflowName, '远端构建流程')
+})
+
+test('源节点适配推断失败时不广播，任务明确失败', async t => {
+  const a = await startNode(t, 'fit-error-a')
+  const b = await startNode(t, 'fit-error-b')
+  let peerAssessments = 0
+  let peerCalls = 0
+  a.node.fitAssessor = async () => { throw Object.assign(new Error('模型超时'), { code: 'FIT_ASSESSMENT_FAILED' }) }
+  b.node.fitAssessor = async () => { peerAssessments++; return { verdict: 'local', workflowMatched: true } }
+  b.node.workRunner = async () => { peerCalls++; return { summary: '不应执行', artifacts: [] } }
+  await a.node.addPeer(b.base, b.linkToken)
+
+  const created = await a.node.createTask({ title: '推断失败任务', description: '不应广播' })
+  const task = await a.node.waitForTask(created.taskId)
+  assert.equal(task.status, 'failed')
+  assert.equal(task.error.code, 'FIT_ASSESSMENT_FAILED')
+  assert.equal(peerAssessments, 0)
+  assert.equal(peerCalls, 0)
+  assert.equal((await b.node.listTasks()).some(item => item.taskId === task.taskId), false)
+})
+
+test('候选节点推断 forward 时不接单并按路由历史继续广播到更远节点', async t => {
+  const a = await startNode(t, 'fit-chain-a')
+  const b = await startNode(t, 'fit-chain-b')
+  const c = await startNode(t, 'fit-chain-c')
+  let bCalls = 0
+  let cWork = null
+  a.node.fitAssessor = async () => ({ verdict: 'forward', workflowMatched: false })
+  b.node.fitAssessor = async () => ({ verdict: 'forward', workflowMatched: false })
+  c.node.fitAssessor = async () => ({ verdict: 'local', workflowMatched: true, matchedWorkflowId: 'wf-c', matchedWorkflowName: '末跳流程' })
+  b.node.workRunner = async () => { bCalls++; return { summary: '中间节点不应执行', artifacts: [] } }
+  c.node.workRunner = async work => { cWork = work; return { summary: '末跳节点完成', artifacts: [] } }
+  await a.node.addPeer(b.base, b.linkToken)
+  await b.node.addPeer(c.base, c.linkToken)
+
+  const created = await a.node.createTask({ title: '跨两跳任务', description: '从中继节点继续按历史广播' })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 5000 })
+  assert.equal(task.status, 'succeeded', JSON.stringify(task.error))
+  assert.equal(task.result.summary, '末跳节点完成')
+  assert.equal(task.attempt.grantedNodeId, c.node.nodeId)
+  assert.equal(bCalls, 0)
+  assert.ok(cWork)
+  assert.equal(cWork.workflowMatched, true)
+  assert.equal(cWork.matchedWorkflowName, '末跳流程')
+  assert.equal((await b.node.listTasks()).some(item => item.taskId === task.taskId), false)
+})
+
+test('候选节点适配推断失败时不接单也不继续转发', async t => {
+  const a = await startNode(t, 'fit-cand-error-a')
+  const b = await startNode(t, 'fit-cand-error-b')
+  const c = await startNode(t, 'fit-cand-error-c')
+  let cAssessments = 0
+  let cCalls = 0
+  let bAssessments = 0
+  let bCalls = 0
+  a.node.fitAssessor = async () => ({ verdict: 'forward', workflowMatched: false })
+  b.node.fitAssessor = async () => { bAssessments++; throw Object.assign(new Error('模型不可用'), { code: 'FIT_ASSESSMENT_FAILED' }) }
+  b.node.workRunner = async () => { bCalls++; return { summary: '中间节点不应执行', artifacts: [] } }
+  c.node.fitAssessor = async () => { cAssessments++; return { verdict: 'local', workflowMatched: true } }
+  c.node.workRunner = async () => { cCalls++; return { summary: '不应执行', artifacts: [] } }
+  await a.node.addPeer(b.base, b.linkToken)
+  await b.node.addPeer(c.base, c.linkToken)
+
+  const created = await a.node.createTask({ title: '候选推断失败', description: '不接单不转发', selectionMs: 20, taskDeadlineMs: 300 })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 2000 })
+  assert.equal(task.status, 'failed')
+  assert.equal(task.error.code, 'NO_CANDIDATE_CONNECTED')
+  assert.equal(bAssessments, 1)
+  assert.equal(bCalls, 0)
+  assert.equal(cAssessments, 0)
+  assert.equal(cCalls, 0)
+  assert.equal((await c.node.listTasks()).some(item => item.taskId === task.taskId), false)
 })

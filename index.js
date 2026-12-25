@@ -11,6 +11,7 @@ import { TaskCenter, contentDisposition } from './lib/task-center.mjs'
 import { NodeConfiguration } from './lib/node-configuration.mjs'
 import { createDshModelAccess, composeWorkflowDraft } from './lib/dsh-models.mjs'
 import { createDshWorkRunner } from './lib/dsh-work-runner.mjs'
+import { createDshFitAssessor } from './lib/dsh-fit-assessor.mjs'
 import { createDwmWorkspaceManager } from './lib/dwm-workspace.mjs'
 
 export const name = 'dsh-dev-worker-mesh'
@@ -55,7 +56,7 @@ function parseRpcEnvelope(message, endpoint) {
 const NODE_TASK_SKILL = [
   '---',
   'name: dsh-dev-worker-mesh',
-  'description: 节点任务：提交与查询节点任务、关联节点。默认本机隔离执行，本机无法完成时自动邀请已关联节点接手，结果回传发起节点。',
+  'description: 节点任务：提交与查询节点任务、关联节点。源节点先做本机轻量适配推断，本机不适合或无匹配工作流时自动向已关联节点广播邀请，结果回传源节点。',
   '---',
   '',
   '# dsh-dev-worker-mesh',
@@ -63,16 +64,19 @@ const NODE_TASK_SKILL = [
   'dev-worker-mesh 是运行在 DSH 中的多节点任务插件。当用户要求提交节点任务、查询任务状态或关联节点时使用。Skill 只说明用法，不授予任何权限。',
   '',
   '## 产品口径',
-  '- 提交任务只需标题和描述；任务默认在发起节点的本机隔离工作区执行，结果与产物回传发起节点。发起节点是唯一提交入口、任务写者和结果接收者。',
-  '- 只有本机 worker 明确回复 CANNOT_COMPLETE（任务失败码 WORK_CANNOT_HANDLE）或本机没有执行器（WORK_RUNNER_UNAVAILABLE）时，才自动向已关联节点发出任务邀请；其他本机失败不转发、不自动重试、不拆任务。',
-  '- 源节点只主动邀请直接关联节点；多跳转发后，持有有效邀请且直连可达源节点的节点都可以竞态接受，由源节点唯一授予。中间节点只去重、转发、过期和跳数控制，不拆任务、不代接受、不汇总。',
+  '- 提交任务只需标题和描述；源节点是唯一提交入口、任务写者和结果接收者，结果与产物回传源节点。',
+  '- 提交后源节点先做本机轻量适配推断：不调用工具、不探索，只依据本机环境、已配置资源与已发布工作流判断任务能否在本机完成。',
+  '- 本机适合且存在与任务目标匹配的已发布可用工作流时，任务在源节点隔离工作区执行；未找到匹配工作流或本机不适合时，源节点向全部广播目标（当前全部关联节点减去路由历史）固定广播同一任务邀请，仍由一个节点执行。',
+  '- 多个候选接受时，源节点按遴选时间授予，同一任务同一时间只有一个获授节点；获授节点直连源节点接受、执行并回传结果。',
+  '- 本机适配推断失败（模型错误、超时或结果无法解析）时不广播，任务按失败处理。',
   '- 节点关联需要对方节点地址和互联口令，手工建立；之后保存关联并尝试重连。不会自动发现设备，也不是去中心化网络。',
-  '- 节点协议使用互联口令、关联凭据和任务临时凭据鉴权，但不提供传输加密，仅按可信局域网或 VPN 使用。',
+  '- 节点协议使用互联口令、关联凭据和任务临时凭据鉴权，但不提供传输加密，仅按可信局域网或 VPN 使用；任务与各类凭据的过期遵循同一截止时间语义，过期后一律无效。',
   '- 资源、授权、工作流与自检是配置和检查提示：worker 以 danger-full-access 无人值守运行，没有强制动作白名单，隔离工作区不等于安全沙箱。',
-  '- 跨平台打包、关键文档调研等是通过任务描述和节点环境实现的使用场景，不是内置功能；文档范围只能靠任务描述与节点配置约定，没有强制隔离；不支持按名称指定执行节点。',
+  '- 任务的 workflowMatched 与 matchedWorkflow 标志只是本机适配推断的提示与展示信息，不构成硬拦截，也不决定执行位置。',
+  '- 跨平台打包、关键文档调研等是通过任务描述和节点环境实现的使用场景，不是内置功能；不支持按名称指定执行节点。',
   '',
   '## 工具',
-  '- `dev_worker_task_submit`：提交一个任务，只需提供 `title` 和 `description`。不要要求用户选择执行方式（local/network）或工作流类型；默认本机先执行，本机无法完成或没有执行器时才自动邀请已关联节点。',
+  '- `dev_worker_task_submit`：提交一个任务，只需提供 `title` 和 `description`。不要要求用户选择执行方式或工作流类型；提交后源节点先做本机轻量适配推断，本机不适合或无匹配工作流时自动向已关联节点广播邀请。',
   '- `dev_worker_task_status`：按任务 UUID 查看任务状态、结果、失败信息与页面地址；本节点接收的远端任务也可以查询。',
   '- `dev_worker_peer_add`：用对方节点地址和互联口令发起节点关联；优先在节点配置页完成，不要复述口令。',
   '',
@@ -115,14 +119,18 @@ export async function apply(ctx, _config = {}) {
     .map(resource => ({ id: resource.id, name: resource.name, kind: resource.kind, locator: resource.locator }))
   const dwmWorkspace = createDwmWorkspaceManager(ctx, { logger, dshHome })
   void dwmWorkspace.ensure().catch(error => logger.warn?.(`[dsh-dev-worker-mesh] 初始化 DWMWorkspace 失败：${error?.message || error}`))
+  const localContextProvider = () => nodeConfiguration.localCapabilityContext()
+  nodeService.fitAssessor = createDshFitAssessor(ctx, {
+    logger,
+    resolveModel: () => modelAccess.resolve(nodeConfiguration.state.node.applied.model),
+    localContextProvider,
+  })
   nodeService.workRunner = createDshWorkRunner(ctx, {
     logger,
     resolveModel: () => modelAccess.resolve(nodeConfiguration.state.node.applied.model),
     workspaceGroup: dwmWorkspace,
+    localContextProvider,
   })
-  nodeService.availableWorkflows = async () => (await nodeConfiguration.workflowsView()).workflows
-    .filter(item => item.published && item.availability?.available)
-    .map(item => ({ id: item.id, name: item.published.name, description: item.published.description, revision: item.published.revision, resources: item.published.resources, effectivePermissions: item.availability.effective }))
   const taskCenter = new TaskCenter({ nodeService, logger })
   const webServer = new WebTaskServer({
     nodeService,
@@ -158,7 +166,7 @@ export async function apply(ctx, _config = {}) {
     scoped.effect(() => {
       const dispose = scoped.skills.register({
         name: 'dsh-dev-worker-mesh',
-        description: '节点任务：提交与查询节点任务、关联节点。默认本机隔离执行，本机无法完成时自动邀请已关联节点接手，结果回传发起节点。',
+        description: '节点任务：提交与查询节点任务、关联节点。源节点先做本机轻量适配推断，本机不适合或无匹配工作流时自动向已关联节点广播邀请，结果回传源节点。',
         content: NODE_TASK_SKILL,
         source: 'runtime',
       })
