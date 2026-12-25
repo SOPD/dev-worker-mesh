@@ -1,6 +1,6 @@
 {
   "name": "dsh-dev-worker-mesh",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": true,
   "description": "dsh-dev-worker-mesh：单端口节点任务服务、通用任务本机优先执行与自动节点转发、接收任务可见、文件回传与节点配置。",
   "type": "module",
