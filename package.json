@@ -2,7 +2,7 @@
   "name": "dsh-dev-worker-mesh",
   "version": "0.2.0",
   "private": true,
-  "description": "dsh-dev-worker-mesh：单端口节点任务服务、通用任务本机优先执行与自动节点转发、接收任务可见、文件回传与节点配置。",
+  "description": "dev-worker-mesh 的 DSH 插件：多节点任务分发——提交任务只需标题和描述，本机优先执行，本机明确无法完成或没有执行器时，自动转发已关联节点；任务在隔离工作区执行，结果与产物直接回传发起节点。",
   "type": "module",
   "exports": {
     ".": "./index.js",

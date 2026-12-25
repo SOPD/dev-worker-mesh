@@ -659,7 +659,7 @@ window.__ModuleLoader__.load({
           setQuery(''); setAppliedQuery(''); setStatus('all')
           setSelectedId(created.taskId); setSelected(null); setDetailLoading(true); setDetailError('')
           setReloadTick(current => current + 1)
-          notify?.('任务已提交：' + created.taskId + '。节点会先在本机执行，本机做不了时自动转发给已关联节点。')
+          notify?.('任务已提交：' + created.taskId + '。默认在本机隔离工作区执行；本机无法完成或没有执行器时，自动邀请已关联节点接手。')
         } catch (error) { setError(error.message) } finally { setSubmitting(false) }
       }
       const copyTaskId = async text => {
@@ -675,7 +675,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'bp-section-head' },
           h('div', null,
             h('h3', null, '提交新任务'),
-            h('p', { className: 'bp-section-desc' }, '只需填写任务名称和描述。节点会先在本机执行；本机做不了时自动转发给已关联节点，能做的节点执行后回传结果。'),
+            h('p', { className: 'bp-section-desc' }, '只需填写任务名称和描述。任务默认在本机隔离工作区执行；本机无法完成或没有执行器时，自动邀请已关联节点接手，结果与产物回传发起节点。'),
           ),
         ),
         h(Field, { label: '任务名称' }, h(TextInput, { value: newTitle, onChange: setNewTitle, placeholder: '例如：检查风控前端 bug 或 打包 Linux 版客户端' })),
@@ -686,7 +686,7 @@ window.__ModuleLoader__.load({
         ),
       )
       return h('div', { className: 'bp-task-center' },
-        h(PageHeader, { title: '任务', subtitle: '本机任务和接收的远端任务都在这里；提交任务只需名称和描述。' },
+        h(PageHeader, { title: '任务', subtitle: '本机任务和接收的远端任务都在这里。提交任务只需名称和描述：默认在本机隔离工作区执行，本机无法完成时自动邀请已关联节点接手。' },
           h('button', { type: 'button', className: 'bp-btn', disabled: refreshing, onClick: refreshNow }, refreshing ? '刷新中…' : '刷新'),
           h('button', { type: 'button', className: 'bp-btn primary', 'aria-expanded': composerOpen, onClick: () => setComposerOpen(open => !open) }, composerOpen ? '收起提交' : '＋ 提交任务'),
         ),
@@ -977,7 +977,7 @@ window.__ModuleLoader__.load({
       )
       const connectionSection = h('div', { className: 'bp-stack' },
         token ? h('div', { className: 'bp-banner ok', style: { marginBottom: 0 } }, h('strong', null, '新的访问口令（只显示这一次）：'), h('div', { className: 'bp-mono', style: { wordBreak: 'break-all', marginTop: '6px' } }, token)) : null,
-        h(SectionCard, { title: '节点互联', description: '这里显示其他节点访问本节点所用的地址和互联口令；网页登录访问口令与它独立。' },
+        h(SectionCard, { title: '节点互联', description: '其他节点用这里的地址和互联口令与本节点建立关联；关联需手工发起，不会自动发现其他节点。网页登录访问口令与互联口令相互独立。' },
           h('div', { className: 'bp-field' },
             h('span', { className: 'bp-hint', style: { fontWeight: 600 } }, '可访问地址'),
             linkUrls.length
@@ -998,7 +998,7 @@ window.__ModuleLoader__.load({
           h('p', { className: 'bp-hint' }, '互联口令默认不显示；只有点击“显示互联口令”或“复制接入信息”时才读取。'),
           h('div', { className: 'bp-subcard', style: { marginTop: '12px' } },
             h('h4', null, '已关联节点'),
-            h('p', { className: 'bp-hint', style: { marginTop: 0, marginBottom: '8px' } }, '关联后双方保存独立凭据，重启后自动重连；任务邀请会发给这里的节点。'),
+            h('p', { className: 'bp-hint', style: { marginTop: 0, marginBottom: '8px' } }, '关联后双方保存独立凭据，重启后自动重连。任务邀请会发给这里的节点，也可经已关联节点转发；执行节点直连发起节点回传结果。'),
             peers.length === 0
               ? h('p', { className: 'bp-hint', style: { margin: 0 } }, '还没有关联节点。')
               : peers.map(peer => h('div', { key: peer.nodeId, className: 'bp-subcard' },
@@ -1024,7 +1024,7 @@ window.__ModuleLoader__.load({
             ),
             h('div', { className: 'bp-row', style: { marginTop: '10px' } },
               h('button', { type: 'button', className: 'bp-btn primary', disabled: peerBusy || !peerDraft.baseUrl.trim() || !peerDraft.linkToken.trim(), onClick: addPeer }, peerBusy ? '正在连接…' : '发起关联'),
-              h('span', { className: 'bp-hint' }, '只需一方发起；成功后双方交换独立凭据，后续任务使用临时口令。'),
+              h('span', { className: 'bp-hint' }, '只需一方发起；成功后双方保存独立凭据，后续任务使用临时凭据。'),
             ),
           ),
         ),

@@ -38,7 +38,7 @@
         <div>
           <p class="eyebrow">任务中心</p>
           <h1>节点任务</h1>
-          <p class="lead">查看节点任务的状态、结果与文件，或填写标题和描述发布新任务。</p>
+          <p class="lead">查看节点任务的状态、结果与文件。发布任务只需标题和描述：默认在本机隔离工作区执行，本机无法完成时自动邀请已关联节点接手。</p>
         </div>
         <div class="heading-actions">
           <button id="open-composer" type="button" class="btn primary" aria-expanded="false" aria-controls="task-composer">发布任务</button>
@@ -52,7 +52,7 @@
         <div class="panel-head">
           <div>
             <h2 id="composer-title">发布新任务</h2>
-            <p class="hint">只需填写标题和描述，发布后由节点自动安排执行。</p>
+            <p class="hint">只需填写标题和描述。任务默认在本机隔离工作区执行；本机无法完成时自动邀请已关联节点接手，结果回传发起节点。</p>
           </div>
         </div>
         <form id="task-form" class="form-grid" novalidate>
@@ -111,7 +111,7 @@
       </div>
     </section>
 
-    <footer>用于查看与发布 dsh-dev-worker-mesh 节点任务。请勿在公共网络明文传输敏感信息。</footer>
+    <footer>查看与发布 dsh-dev-worker-mesh 节点任务。节点间通信不加密，仅限可信局域网或 VPN 使用。</footer>
   </main>
   <script src="/app.js" defer></script>
 </body>
