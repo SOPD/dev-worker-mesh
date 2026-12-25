@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { access, mkdtemp, rm } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { randomBytes } from 'node:crypto'
-import { NodeService } from '../lib/node-service.mjs'
+import { NodeService, DEFAULT_CONFIG } from '../lib/node-service.mjs'
 import { NodeRequestRouter, nodeRequestErrorResponse } from '../lib/node-http.mjs'
 import { LINK_TOKEN_REF } from '../lib/node-configuration.mjs'
 
@@ -19,7 +19,7 @@ function memorySecrets() {
   return { values, get: async ref => values.get(ref), set: async (ref, value) => { values.set(ref, value) }, remove: async ref => { values.delete(ref) } }
 }
 
-async function startNode(t, name, { acceptWorkflows = [] } = {}) {
+async function startNode(t, name, { acceptWorkflows = [], acceptDecisionMs = 40 } = {}) {
   const temp = await mkdtemp(join(tmpdir(), `dsh-node-network-${name}-`))
   t.after(() => rm(temp, { recursive: true, force: true }))
   const secrets = memorySecrets()
@@ -38,6 +38,7 @@ async function startNode(t, name, { acceptWorkflows = [] } = {}) {
     },
     logger: { info() {}, warn() {} },
     secretStore: secrets,
+    ...(acceptDecisionMs === null ? {} : { acceptDecisionMs }),
   })
   await node.init()
   const router = new NodeRequestRouter({ nodeService: node, canAccessHuman: async () => true })
@@ -64,6 +65,19 @@ async function startNode(t, name, { acceptWorkflows = [] } = {}) {
 async function connectAll(t, a, b) {
   await a.node.addPeer(b.base, b.linkToken)
   await b.node.addPeer(a.base, a.linkToken)
+}
+
+async function waitUntilAttempt(node, taskId) {
+  for (let i = 0; i < 400; i++) {
+    const task = node.getTask(taskId)
+    if (task?.attempt) return task.attempt
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  throw new Error('等待任务邀请超时')
+}
+
+function candidateAccept(attempt) {
+  return { offerId: attempt.offerId, attemptId: attempt.attemptId, nodeId: randomUUID(), baseUrl: 'http://127.0.0.1:9', peerToken: randomBytes(32).toString('base64url') }
 }
 
 test('多跳探针直连回源，动态节点持久化并可重连', async t => {
@@ -231,4 +245,113 @@ test('节点协议拒绝未关联请求，已关联节点的身份和邀请凭�
   const identity = await fetch(`${b.base}/api/node/v1/identity`, { headers: { authorization: 'Bearer ' + token } })
   assert.equal(identity.status, 200)
   assert.equal((await identity.json()).nodeId, b.node.nodeId)
+})
+
+test('默认决策窗口覆盖到 offer 有效期，未自检候选先到仍等待并授予后来已完成自检的候选', async t => {
+  const a = await startNode(t, 'prefer-a', { acceptDecisionMs: null })
+  const b = await startNode(t, 'prefer-b', { acceptWorkflows: ['probe'] })
+  const c = await startNode(t, 'prefer-c', { acceptWorkflows: ['probe'] })
+  await connectAll(t, a, b)
+  await connectAll(t, a, c)
+  b.node.selfCheckProvider = () => true
+  const originalFetchB = b.node.fetchImpl
+  b.node.fetchImpl = async (url, init) => {
+    if (String(url).includes('/accept')) await new Promise(resolve => setTimeout(resolve, 180))
+    return originalFetchB(url, init)
+  }
+  let offerBody = null
+  const originalFetchA = a.node.fetchImpl
+  a.node.fetchImpl = async (url, init) => {
+    if (String(url).includes('/api/node/v1/offers') && typeof init.body === 'string') offerBody = init.body
+    return originalFetchA(url, init)
+  }
+  const created = await a.node.createTask({ title: '自检偏好', description: '探测', workflow: 'probe', mode: 'network', probeReply: '好', offerTtlMs: 5000, taskDeadlineMs: 15000, maxHops: 1 })
+  assert.equal(created.selfChecked, false)
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 10000 })
+  assert.equal(task.status, 'succeeded')
+  assert.equal(task.attempt.grantedNodeId, b.node.nodeId)
+  assert.equal(task.attempt.candidateSelfChecked, true)
+  assert.equal(task.selfChecked, true)
+  assert.equal(JSON.parse(offerBody).offer.selfChecked, false)
+  const stored = JSON.parse(await readFile(join(a.node.tasksDir, created.taskId, 'task.json'), 'utf8'))
+  assert.equal(stored.selfChecked, true)
+  await new Promise(resolve => setTimeout(resolve, 350))
+})
+
+test('全部候选未自检时授予最早到达者，重复或迟到请求被 409 拒绝', async t => {
+  const a = await startNode(t, 'first-a', { acceptDecisionMs: 60 })
+  const created = await a.node.createTask({ title: '顺序授予', description: '探测', workflow: 'probe', mode: 'network', probeReply: '好', offerTtlMs: 5000, taskDeadlineMs: 15000, maxHops: 0 })
+  const attempt = await waitUntilAttempt(a.node, created.taskId)
+  const first = a.node.handleAccept(created.taskId, candidateAccept(attempt))
+  const second = a.node.handleAccept(created.taskId, candidateAccept(attempt))
+  const granted = await first
+  assert.ok(granted?.grant)
+  const late = await second.then(result => ({ result }), error => ({ error }))
+  assert.equal(late.error?.code, 'ALREADY_GRANTED')
+  assert.equal(late.error?.status, 409)
+  const view = a.node.getTask(created.taskId)
+  assert.equal(view.attempt.grantedNodeId, view.attempt.candidateNodeId)
+  assert.equal(view.attempt.candidateSelfChecked, false)
+  assert.equal(view.selfChecked, false)
+  await assert.rejects(() => a.node.handleAccept(created.taskId, candidateAccept(attempt)), error => error.code === 'ALREADY_GRANTED' && error.status === 409)
+  assert.equal(a.node.pendingAccepts.size, 0)
+})
+
+test('dispose 拒绝待决的接受请求并清空队列', async t => {
+  const a = await startNode(t, 'dispose-a', { acceptDecisionMs: 5000 })
+  const created = await a.node.createTask({ title: '待决接受', description: '探测', workflow: 'probe', mode: 'network', probeReply: '好', offerTtlMs: 5000, taskDeadlineMs: 15000, maxHops: 0 })
+  const attempt = await waitUntilAttempt(a.node, created.taskId)
+  await new Promise(resolve => setTimeout(resolve, 60))
+  const pending = a.node.handleAccept(created.taskId, candidateAccept(attempt))
+  await a.node.dispose()
+  await assert.rejects(() => pending, error => error.code === 'NODE_SERVICE_DISPOSED' && error.status === 503)
+  assert.equal(a.node.pendingAccepts.size, 0)
+  assert.equal(a.node.getTask(created.taskId).attempt.grantedNodeId, null)
+})
+
+test('默认窗口下待决候选在 offer 到期时按到达顺序获授，到期后的新接受被拒绝', async t => {
+  const a = await startNode(t, 'expire-a', { acceptDecisionMs: null })
+  const created = await a.node.createTask({ title: '到期获授', description: '探测', workflow: 'probe', mode: 'network', probeReply: '好', offerTtlMs: 260, taskDeadlineMs: 15000, maxHops: 0 })
+  const attempt = await waitUntilAttempt(a.node, created.taskId)
+  const candidate = candidateAccept(attempt)
+  const granted = await a.node.handleAccept(created.taskId, candidate)
+  assert.ok(granted?.grant)
+  const view = a.node.getTask(created.taskId)
+  assert.equal(view.status, 'running')
+  assert.equal(view.attempt.grantedNodeId, candidate.nodeId)
+  assert.equal(view.attempt.candidateSelfChecked, false)
+  assert.equal(view.selfChecked, false)
+  await assert.rejects(() => a.node.handleAccept(created.taskId, candidateAccept(attempt)), error => error.code === 'OFFER_EXPIRED' && error.status === 409)
+  assert.equal(a.node.pendingAccepts.size, 0)
+})
+
+test('offer 到期且没有任何候选尝试时任务失败', async t => {
+  const a = await startNode(t, 'none-a', { acceptDecisionMs: null })
+  const created = await a.node.createTask({ title: '无人接单', description: '探测', workflow: 'probe', mode: 'network', probeReply: '好', offerTtlMs: 120, taskDeadlineMs: 5000, maxHops: 0 })
+  const failed = await a.node.waitForTask(created.taskId, { timeoutMs: 3000 })
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.error.code, 'NO_CANDIDATE_CONNECTED')
+  assert.equal(failed.attempt.grantedNodeId, null)
+  assert.equal(a.node.pendingAccepts.size, 0)
+})
+
+test('acceptDecisionMs 默认跟随 offer 有效期，显式覆盖可到分钟级且不被截到 5 秒', () => {
+  assert.equal(DEFAULT_CONFIG.offerTtlMs, 5 * 60 * 1000)
+  const defaults = new NodeService({ rootDir: 'unused-timing-root' })
+  assert.equal(defaults.acceptDecisionMs, null)
+  assert.equal(new NodeService({ rootDir: 'unused-timing-root', acceptDecisionMs: 120000 }).acceptDecisionMs, 120000)
+  assert.equal(new NodeService({ rootDir: 'unused-timing-root', acceptDecisionMs: 0 }).acceptDecisionMs, 0)
+  assert.equal(new NodeService({ rootDir: 'unused-timing-root', acceptDecisionMs: 999999999 }).acceptDecisionMs, 86400000)
+  assert.equal(new NodeService({ rootDir: 'unused-timing-root', acceptDecisionMs: -5 }).acceptDecisionMs, 0)
+})
+
+test('候选 accept 请求超时跟随 offer 剩余有效期而不是固定 5 秒', async () => {
+  const candidate = new NodeService({ rootDir: 'unused-timing-root' })
+  candidate.nodeId = randomUUID()
+  candidate.configData = { publicBaseUrl: '' }
+  let capturedTimeout = null
+  candidate.postJson = async (url, payload, timeoutMs) => { capturedTimeout = timeoutMs; return { grant: null } }
+  const accepted = await candidate.acceptFromSource({ taskId: randomUUID(), offerId: randomUUID(), attemptId: randomUUID(), source: { nodeId: randomUUID(), baseUrl: 'http://127.0.0.1:1' }, offerExpiresAt: new Date(Date.now() + 180000).toISOString(), offerToken: 'x'.repeat(40) })
+  assert.equal(accepted, false)
+  assert.ok(capturedTimeout >= 179000 && capturedTimeout <= 190000, 'timeout=' + capturedTimeout)
 })

@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import { NodeService } from '../lib/node-service.mjs'
 import { WebTaskServer } from '../lib/web-server.mjs'
 
@@ -191,4 +192,420 @@ test('任务中心服务：sync 启停、缺失口令和端口占用不假称运
   status = await h.web.sync()
   assert.equal(status.running, false)
   assert.match(status.error, /已被占用|启动失败/)
+})
+
+test('网页发布任务：未登录拒绝，登录后仅凭标题与描述创建网页来源通用任务', async t => {
+  const h = await harness(t)
+  const denied = await post(h.base, '/api/node-tasks', { title: '越权任务', description: '不应创建' })
+  assert.equal(denied.response.status, 401)
+  assert.equal(denied.data.error.code, 'LOGIN_REQUIRED')
+  assert.equal((await h.nodeService.listTasks()).length, 0)
+
+  const cookie = await login(h.base)
+  const missingTitle = await post(h.base, '/api/node-tasks', { title: '   ', description: '缺少标题' }, cookie)
+  assert.equal(missingTitle.response.status, 400)
+  assert.equal(missingTitle.data.error.code, 'TASK_TITLE_REQUIRED')
+  const missingDescription = await post(h.base, '/api/node-tasks', { title: '缺少描述', description: '  ' }, cookie)
+  assert.equal(missingDescription.response.status, 400)
+  assert.equal(missingDescription.data.error.code, 'TASK_DESCRIPTION_REQUIRED')
+  assert.equal((await h.nodeService.listTasks()).length, 0)
+
+  h.nodeService.workRunner = async () => ({ summary: '网页任务已完成', artifacts: [] })
+  const created = await post(h.base, '/api/node-tasks', { title: '  网页发布验收  ', description: '  验证网页提交后可按任务号查看。  ' }, cookie)
+  assert.equal(created.response.status, 201)
+  assert.equal(created.data.ok, true)
+  const task = created.data.task
+  assert.match(task.taskId, /^[0-9a-f-]{36}$/i)
+  assert.equal(task.title, '网页发布验收')
+  assert.equal(task.description, '验证网页提交后可按任务号查看。')
+  assert.equal(task.trigger.kind, 'web')
+  assert.equal(task.workflow, 'work')
+  assert.equal(task.autoRoute, true)
+  assert.equal(task.mode, 'local')
+  const finished = await h.nodeService.waitForTask(task.taskId, { timeoutMs: 3000 })
+  assert.equal(finished.status, 'succeeded')
+  assert.equal(finished.result.summary, '网页任务已完成')
+
+  const listed = await (await fetch(h.base + '/api/tasks?limit=200', { headers: { cookie } })).json()
+  assert.equal(listed.ok, true)
+  const item = listed.tasks.find(entry => entry.id === task.taskId)
+  assert.ok(item)
+  assert.equal(item.title, '网页发布验收')
+  assert.equal(item.sourceLabel, '网页')
+  assert.equal(item.typeLabel, '通用任务')
+  const detail = await (await fetch(h.base + '/api/tasks/' + task.taskId, { headers: { cookie } })).json()
+  assert.equal(detail.task.description, '验证网页提交后可按任务号查看。')
+  assert.equal(detail.task.sourceLabel, '网页')
+  assert.equal(detail.task.origin, 'local')
+})
+
+class FakeNode {
+  constructor(tag, document) {
+    this.tagName = String(tag).toUpperCase()
+    this.ownerDocument = document
+    this.childNodes = []
+    this.parentNode = null
+    this.attributes = new Map()
+    this.listeners = new Map()
+    this.className = ''
+    this.textContent = ''
+    this.hidden = false
+    this.disabled = false
+    this.value = ''
+    const element = this
+    this.classList = {
+      contains(name) { return String(element.className).split(/\s+/).includes(name) },
+      add(...names) {
+        const classes = new Set(String(element.className).split(/\s+/).filter(Boolean))
+        names.forEach(name => classes.add(name))
+        element.className = [...classes].join(' ')
+      },
+      remove(...names) {
+        const removed = new Set(names)
+        element.className = String(element.className).split(/\s+/).filter(name => name && !removed.has(name)).join(' ')
+      },
+    }
+  }
+  get firstChild() { return this.childNodes[0] || null }
+  get offsetParent() { return this.hidden ? null : this }
+  appendChild(node) {
+    if (node.fragment) {
+      for (const child of [...node.childNodes]) this.appendChild(child)
+      node.childNodes = []
+      return node
+    }
+    this.childNodes.push(node)
+    node.parentNode = this
+    return node
+  }
+  removeChild(node) {
+    const index = this.childNodes.indexOf(node)
+    if (index >= 0) this.childNodes.splice(index, 1)
+    node.parentNode = null
+    return node
+  }
+  setAttribute(name, value) { this.attributes.set(name, String(value)) }
+  getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null }
+  addEventListener(type, listener) {
+    if (!this.listeners.has(type)) this.listeners.set(type, [])
+    this.listeners.get(type).push(listener)
+  }
+  focus() { if (this.ownerDocument) this.ownerDocument.activeElement = this }
+  scrollIntoView() {}
+  querySelectorAll(selector) {
+    const found = []
+    const visit = node => {
+      for (const child of node.childNodes) {
+        if (selector === '[data-task-id]' && child.getAttribute('data-task-id') !== null) found.push(child)
+        visit(child)
+      }
+    }
+    visit(this)
+    return found
+  }
+}
+
+class FakeFragment extends FakeNode {
+  constructor(document) {
+    super('fragment', document)
+    this.fragment = true
+  }
+}
+
+const PAGE_IDS = [
+  'login-view', 'app-view', 'login-form', 'passphrase', 'login-button', 'login-error',
+  'connection-state', 'connection-text', 'global-message', 'refresh-button', 'search-input',
+  'status-filter', 'result-count', 'workspace', 'list-error', 'task-list', 'list-empty',
+  'list-empty-text', 'detail-pane', 'detail-placeholder', 'detail-content', 'open-composer',
+  'task-composer', 'task-form', 'task-title', 'task-description', 'composer-error',
+  'submit-task', 'cancel-task',
+]
+const INITIAL_HIDDEN_IDS = [
+  'login-view', 'app-view', 'global-message', 'list-error', 'list-empty', 'detail-content',
+  'task-composer', 'composer-error',
+]
+
+function pageElement(id, document) {
+  const tag = ['login-form', 'task-form'].includes(id) ? 'form'
+    : ['passphrase', 'search-input', 'task-title'].includes(id) ? 'input'
+    : id === 'task-description' ? 'textarea'
+    : id === 'status-filter' ? 'select'
+    : ['login-button', 'refresh-button', 'open-composer', 'submit-task', 'cancel-task'].includes(id) ? 'button'
+    : id.endsWith('-view') || id === 'task-composer' ? 'section'
+    : id.includes('error') || id === 'result-count' ? 'p'
+    : id === 'connection-text' ? 'span' : 'div'
+  const node = new FakeNode(tag, document)
+  node.id = id
+  node.setAttribute('id', id)
+  node.hidden = INITIAL_HIDDEN_IDS.includes(id)
+  if (id === 'open-composer') node.setAttribute('aria-expanded', 'false')
+  return node
+}
+
+function jsonResponse(status, data) {
+  return { ok: status >= 200 && status < 300, status, json: async () => data }
+}
+
+async function settle() {
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 8; j++) await Promise.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+}
+
+function fire(node, type, extra = {}) {
+  const event = { preventDefault() {}, target: node, ...extra }
+  return Promise.all((node.listeners.get(type) || []).map(listener => listener(event)))
+}
+
+function findByClass(node, className) {
+  if (String(node.className || '').split(/\s+/).includes(className)) return node
+  for (const child of node.childNodes) {
+    const match = findByClass(child, className)
+    if (match) return match
+  }
+  return null
+}
+
+function textOf(node) {
+  let out = ''
+  const visit = current => {
+    out += current.textContent || ''
+    for (const child of current.childNodes || []) visit(child)
+  }
+  visit(node)
+  return out
+}
+
+async function loadTaskCenter(fetchImpl) {
+  const document = { activeElement: null, hidden: false, getElementById() { return null } }
+  const elements = new Map(PAGE_IDS.map(id => [id, pageElement(id, document)]))
+  document.getElementById = id => elements.get(id) || null
+  document.createElement = tag => new FakeNode(tag, document)
+  document.createDocumentFragment = () => new FakeFragment(document)
+  const taskTitle = elements.get('task-title')
+  const taskDescription = elements.get('task-description')
+  elements.get('status-filter').value = 'all'
+  elements.get('task-form').reset = () => { taskTitle.value = ''; taskDescription.value = '' }
+  const location = { pathname: '/', search: '' }
+  const intervals = []
+  const window = {
+    location,
+    history: {
+      replaceState(_state, _title, url) {
+        const parsed = new URL(url, 'http://localhost')
+        location.pathname = parsed.pathname
+        location.search = parsed.search
+      },
+    },
+    matchMedia: () => ({ matches: false }),
+    setTimeout, clearTimeout,
+    setInterval(callback, delay) { intervals.push({ callback, delay }); return intervals.length },
+    addEventListener() {},
+  }
+  const calls = []
+  const fetch = async (path, options = {}) => {
+    const call = { path: String(path), method: options.method || 'GET', options, body: typeof options.body === 'string' ? options.body : null }
+    calls.push(call)
+    return fetchImpl(call)
+  }
+  const script = await readFile(new URL('../lib/web/task-center.js', import.meta.url), 'utf8')
+  runInNewContext(script, { window, document, Node: FakeNode, URLSearchParams, fetch }, { filename: 'task-center.js' })
+  await settle()
+  return { elements, document, window, calls, intervals, location }
+}
+
+test('网页任务中心脚本：展开发布表单，以标题和描述发布后清空、刷新并选中新任务', async () => {
+  const taskId = '11111111-1111-4111-8111-111111111111'
+  const now = '2026-12-24T08:00:00.000Z'
+  let tasks = []
+  let posted = null
+  const page = await loadTaskCenter(call => {
+    const pathname = new URL(call.path, 'http://localhost').pathname
+    if (pathname === '/api/status') return jsonResponse(200, { authenticated: true })
+    if (pathname === '/api/tasks' && call.method === 'GET') return jsonResponse(200, { ok: true, tasks, total: tasks.length, counts: { total: tasks.length, byStatus: {} }, offset: 0, limit: 200 })
+    if (pathname === '/api/node-tasks' && call.method === 'POST') {
+      posted = JSON.parse(call.body)
+      const task = { id: taskId, type: 'node', typeLabel: '通用任务', title: posted.title, status: 'running', statusLabel: '执行中', statusGroup: 'active', statusTone: 'info', active: true, origin: 'local', sourceLabel: '网页', summary: '', createdAt: now, updatedAt: now, fileCount: 0, selfChecked: false }
+      tasks = [task]
+      return jsonResponse(201, { ok: true, task: { taskId, title: posted.title, description: posted.description, status: 'running', trigger: { kind: 'web' } } })
+    }
+    if (pathname === '/api/tasks/' + taskId) return jsonResponse(200, { ok: true, task: { ...tasks[0], description: posted.description, mode: 'local', executionLabel: '本机执行', files: [], result: { summary: '' } } })
+    return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: '未找到页面' } })
+  })
+  const { elements, document } = page
+  const composer = elements.get('task-composer')
+  const openButton = elements.get('open-composer')
+  const title = elements.get('task-title')
+  const description = elements.get('task-description')
+  const submitButton = elements.get('submit-task')
+  const composerError = elements.get('composer-error')
+  assert.equal(composer.hidden, true)
+  assert.equal(openButton.getAttribute('aria-expanded'), 'false')
+
+  await fire(openButton, 'click')
+  assert.equal(composer.hidden, false)
+  assert.equal(openButton.getAttribute('aria-expanded'), 'true')
+  assert.equal(document.activeElement, title)
+  title.value = '  网页发布新任务  '
+  description.value = '  描述发布后的预期结果。  '
+  await fire(elements.get('task-form'), 'submit')
+  await settle()
+
+  const postCall = page.calls.find(call => call.path === '/api/node-tasks')
+  assert.equal(postCall.method, 'POST')
+  assert.equal(postCall.options.credentials, 'same-origin')
+  assert.equal(postCall.options.headers['Content-Type'], 'application/json')
+  assert.deepEqual(posted, { title: '网页发布新任务', description: '描述发布后的预期结果。' })
+  assert.equal(composer.hidden, true)
+  assert.equal(openButton.getAttribute('aria-expanded'), 'false')
+  assert.equal(title.value, '')
+  assert.equal(description.value, '')
+  assert.equal(composerError.hidden, true)
+  assert.equal(submitButton.disabled, false)
+  assert.equal(submitButton.textContent, '发布任务')
+  assert.equal(elements.get('global-message').hidden, false)
+  assert.match(elements.get('global-message').textContent, /任务已发布/)
+  assert.equal(page.location.pathname, '/tasks/' + taskId)
+  assert.match(findByClass(elements.get('task-list'), 'task-card').className, /selected/)
+  assert.equal(findByClass(elements.get('detail-content'), 'detail-title').textContent, '网页发布新任务')
+  assert.match(textOf(findByClass(elements.get('detail-content'), 'key-values')), /自检未完成自检/)
+  assert.ok(page.calls.filter(call => call.path.startsWith('/api/tasks?')).length >= 2)
+  assert.ok(page.calls.some(call => call.path === '/api/tasks/' + taskId))
+})
+
+test('网页任务中心脚本：空白校验、发布失败保留输入，登录失效回到登录', async () => {
+  const now = '2026-12-24T08:00:00.000Z'
+  const existing = { id: '22222222-2222-4222-8222-222222222222', type: 'node', typeLabel: '通用任务', title: '已有任务', status: 'succeeded', statusLabel: '已完成', statusGroup: 'succeeded', statusTone: 'ok', origin: 'local', sourceLabel: '网页', summary: '完成', createdAt: now, updatedAt: now, fileCount: 0 }
+  let publishMode = 'none'
+  let publishAttempts = 0
+  const page = await loadTaskCenter(call => {
+    const pathname = new URL(call.path, 'http://localhost').pathname
+    if (pathname === '/api/status') return jsonResponse(200, { authenticated: true })
+    if (pathname === '/api/tasks' && call.method === 'GET') return jsonResponse(200, { ok: true, tasks: [existing], total: 1, counts: { total: 1, byStatus: {} }, offset: 0, limit: 200 })
+    if (pathname === '/api/node-tasks' && call.method === 'POST') {
+      publishAttempts++
+      if (publishMode === 'network') return Promise.reject(new TypeError('fetch failed'))
+      if (publishMode === 'server') return jsonResponse(503, { ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '执行节点暂不可用' } })
+      if (publishMode === 'auth') return jsonResponse(401, { ok: false, error: { code: 'LOGIN_REQUIRED', message: '请先输入访问口令' } })
+      return jsonResponse(500, { ok: false, error: { code: 'UNEXPECTED', message: '未预期的发布请求' } })
+    }
+    return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: '未找到页面' } })
+  })
+  const { elements, document } = page
+  const composer = elements.get('task-composer')
+  const title = elements.get('task-title')
+  const description = elements.get('task-description')
+  const submitButton = elements.get('submit-task')
+  const composerError = elements.get('composer-error')
+  const form = elements.get('task-form')
+  await fire(elements.get('open-composer'), 'click')
+  title.value = '   '
+  description.value = '保留描述'
+  await fire(form, 'submit')
+  assert.equal(publishAttempts, 0)
+  assert.equal(composerError.hidden, false)
+  assert.equal(composerError.textContent, '请输入任务标题')
+  assert.equal(document.activeElement, title)
+  title.value = '保留标题'
+  description.value = '   '
+  await fire(form, 'submit')
+  assert.equal(publishAttempts, 0)
+  assert.equal(composerError.textContent, '请输入任务描述')
+  assert.equal(document.activeElement, description)
+
+  description.value = '保留描述'
+  publishMode = 'network'
+  await fire(form, 'submit')
+  assert.equal(publishAttempts, 1)
+  assert.equal(composer.hidden, false)
+  assert.equal(composerError.hidden, false)
+  assert.match(composerError.textContent, /^发布失败：无法连接服务/)
+  assert.equal(title.value, '保留标题')
+  assert.equal(description.value, '保留描述')
+  assert.equal(title.disabled, false)
+  assert.equal(description.disabled, false)
+  assert.equal(submitButton.disabled, false)
+  assert.equal(submitButton.textContent, '发布任务')
+  assert.equal(elements.get('connection-state').className, 'connection offline')
+  assert.equal(elements.get('connection-text').textContent, '连接中断')
+
+  publishMode = 'server'
+  await fire(form, 'submit')
+  assert.equal(publishAttempts, 2)
+  assert.equal(composerError.textContent, '发布失败：执行节点暂不可用')
+  assert.equal(title.value, '保留标题')
+  assert.equal(description.value, '保留描述')
+  assert.equal(submitButton.disabled, false)
+  assert.equal(elements.get('connection-text').textContent, '服务异常')
+
+  publishMode = 'auth'
+  await fire(form, 'submit')
+  assert.equal(publishAttempts, 3)
+  assert.equal(elements.get('login-view').hidden, false)
+  assert.equal(elements.get('app-view').hidden, true)
+  assert.equal(elements.get('login-error').textContent, '登录已过期，请重新输入访问口令')
+  assert.equal(composer.hidden, false)
+  assert.equal(composerError.hidden, true)
+  assert.equal(title.value, '保留标题')
+  assert.equal(description.value, '保留描述')
+  assert.equal(title.disabled, false)
+  assert.equal(description.disabled, false)
+  assert.equal(submitButton.disabled, false)
+  assert.equal(elements.get('open-composer').disabled, false)
+  assert.equal(submitButton.textContent, '发布任务')
+})
+
+test('网页任务中心脚本：三秒轮询刷新列表时保留正在填写的发布内容', async () => {
+  const now = '2026-12-24T08:00:00.000Z'
+  let existing = { id: '33333333-3333-4333-8333-333333333333', type: 'node', typeLabel: '通用任务', title: '轮询前', status: 'running', statusLabel: '执行中', statusGroup: 'active', statusTone: 'info', origin: 'local', sourceLabel: '网页', summary: '', createdAt: now, updatedAt: now, fileCount: 0 }
+  const page = await loadTaskCenter(call => {
+    const pathname = new URL(call.path, 'http://localhost').pathname
+    if (pathname === '/api/status') return jsonResponse(200, { authenticated: true })
+    if (pathname === '/api/tasks' && call.method === 'GET') return jsonResponse(200, { ok: true, tasks: [existing], total: 1, counts: { total: 1, byStatus: {} }, offset: 0, limit: 200 })
+    return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: '未找到页面' } })
+  })
+  const { elements } = page
+  const composer = elements.get('task-composer')
+  const title = elements.get('task-title')
+  const description = elements.get('task-description')
+  await fire(elements.get('open-composer'), 'click')
+  title.value = '正在填写的标题'
+  description.value = '正在填写的描述，不能被轮询清空。'
+  existing = { ...existing, title: '后台已更新', updatedAt: '2026-12-24T08:00:03.000Z' }
+  assert.equal(page.intervals.length, 1)
+  assert.equal(page.intervals[0].delay, 3000)
+  page.intervals[0].callback()
+  await settle()
+  assert.equal(composer.hidden, false)
+  assert.equal(title.value, '正在填写的标题')
+  assert.equal(description.value, '正在填写的描述，不能被轮询清空。')
+  assert.equal(findByClass(elements.get('task-list'), 'task-title').textContent, '后台已更新')
+})
+
+test('网页任务中心脚本：详情展示任务自检状态，旧任务缺失该字段时不渲染 undefined', async () => {
+  const now = '2026-12-24T08:00:00.000Z'
+  const checked = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', type: 'node', typeLabel: '通用任务', title: '已自检任务', status: 'succeeded', statusLabel: '已完成', statusGroup: 'succeeded', statusTone: 'ok', origin: 'local', sourceLabel: '网页', summary: '', createdAt: now, updatedAt: now, fileCount: 0, selfChecked: true, mode: 'local', executionLabel: '本机执行', files: [], result: { summary: '' } }
+  const legacy = { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', type: 'node', typeLabel: '通用任务', title: '旧任务', status: 'succeeded', statusLabel: '已完成', statusGroup: 'succeeded', statusTone: 'ok', origin: 'local', sourceLabel: '网页', summary: '', createdAt: now, updatedAt: now, fileCount: 0 }
+  const page = await loadTaskCenter(call => {
+    const pathname = new URL(call.path, 'http://localhost').pathname
+    if (pathname === '/api/status') return jsonResponse(200, { authenticated: true })
+    if (pathname === '/api/tasks' && call.method === 'GET') return jsonResponse(200, { ok: true, tasks: [checked, legacy], total: 2, counts: { total: 2, byStatus: {} }, offset: 0, limit: 200 })
+    if (pathname === '/api/tasks/' + checked.id) return jsonResponse(200, { ok: true, task: checked })
+    if (pathname === '/api/tasks/' + legacy.id) return jsonResponse(200, { ok: true, task: legacy })
+    return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: '未找到页面' } })
+  })
+  const { elements } = page
+  const cardFor = id => elements.get('task-list').querySelectorAll('[data-task-id]').find(node => node.getAttribute('data-task-id') === id)
+  await fire(cardFor(checked.id), 'click')
+  await settle()
+  assert.equal(findByClass(elements.get('detail-content'), 'detail-title').textContent, '已自检任务')
+  assert.match(textOf(findByClass(elements.get('detail-content'), 'key-values')), /自检已完成自检/)
+  await fire(cardFor(legacy.id), 'click')
+  await settle()
+  assert.equal(findByClass(elements.get('detail-content'), 'detail-title').textContent, '旧任务')
+  const legacyInfo = textOf(findByClass(elements.get('detail-content'), 'key-values'))
+  assert.equal(legacyInfo.includes('undefined'), false)
+  assert.equal(legacyInfo.includes('自检'), false)
+  assert.equal(textOf(elements.get('detail-content')).includes('undefined'), false)
 })

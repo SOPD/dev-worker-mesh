@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { NodeConfiguration, scopeCovers } from '../lib/node-configuration.mjs'
 import { NodeService } from '../lib/node-service.mjs'
 import { composeWorkflowDraft, createDshModelAccess } from '../lib/dsh-models.mjs'
+import { extractJsonObjects, parseJsonLenient, pickWorkflowDraftCandidate, stripTrailingCommas } from '../lib/workflow-draft-json.mjs'
 import { WebTaskServer } from '../lib/web-server.mjs'
 
 function memorySecrets() {
@@ -131,17 +132,26 @@ test('发布版本不可变；草稿编辑保留已发布版本，节点变化�
   const check = await config.checkWorkflow(draft.id); assert.equal(check.ok, true)
   await config.publishWorkflow(draft.id)
   assert.equal(config.workflowAvailability(config.state.workflows.records[draft.id]).available, true)
+  assert.equal(config.workflowAvailability(config.state.workflows.records[draft.id]).selfChecked, true)
   const edited = await config.saveWorkflow({ ...draft.draft, name: '改草稿' }, { expectedRevision: draft.draft.revision })
   assert.equal(edited.published.name, '读代码')
   assert.equal(edited.draft.name, '改草稿')
   assert.equal(edited.availability.available, true)
+  assert.equal(edited.availability.selfChecked, true)
   const allowed = config.authorizeAction({ workflowId: draft.id, workflowRevision: 1, resourceId: 'source', action: 'read', scope: {} })
   assert.equal(allowed.allowed, true)
   const view = await config.nodeView()
   const changed = await config.saveDesired({ ...view.desired, name: '改变节点' }, { expectedRevision: view.desired.revision })
   await config.checkNode(); await config.apply({ expectedRevision: changed.desired.revision })
-  assert.equal(config.workflowAvailability(config.state.workflows.records[draft.id]).available, false)
-  assert.equal(config.authorizeAction({ workflowId: draft.id, workflowRevision: 1, resourceId: 'source', action: 'read', scope: {} }).allowed, false)
+  const stale = config.workflowAvailability(config.state.workflows.records[draft.id])
+  assert.equal(stale.available, true)
+  assert.equal(stale.selfChecked, false)
+  assert.ok(stale.blockers.some(item => item.code === 'CHECK_STALE'))
+  assert.deepEqual(stale.narrowed, [])
+  assert.deepEqual(stale.effective, [])
+  const denied = config.authorizeAction({ workflowId: draft.id, workflowRevision: 1, resourceId: 'source', action: 'read', scope: {} })
+  assert.equal(denied.allowed, false)
+  assert.equal(denied.code, 'WORKFLOW_NOT_SELF_CHECKED')
 })
 
 test('任务必须通过当前节点和已发布工作流入口，任务记录固定工作流修订和授权', async t => {
@@ -162,12 +172,44 @@ test('任务必须通过当前节点和已发布工作流入口，任务记录�
   assert.equal(configured.workflowId, draft.id)
   assert.equal(configured.workflowRevision, 1)
   assert.deepEqual(configured.admittedPermissions.map(item => item.action), ['read'])
+  assert.equal(configured.selfChecked, true)
   const finished = await node.waitForTask(configured.taskId)
   assert.equal(finished.status, 'succeeded')
 })
 
+test('未自检的已发布工作流仍可执行任务并标记 selfChecked，发布后补自检会反映到后续任务', async t => {
+  const { config, root } = await readyNode(t)
+  const node = new NodeService({ rootDir: join(root, 'unchecked-workflow-node') })
+  await node.init(); t.after(() => node.dispose())
+  node.workflowGate = input => config.admit(input)
+  node.workRunner = async () => ({ summary: '工作流任务完成', artifacts: [] })
+  const draft = await config.saveWorkflow({
+    name: '未自检发布', description: '读取源码',
+    resources: ['source'], permissions: [{ resourceId: 'source', action: 'read', required: true }],
+  })
+  const published = await config.publishWorkflow(draft.id)
+  assert.equal(published.selfChecked, false)
+  const unchecked = await node.createTask({ title: '未自检任务', description: '直接运行', workflowId: draft.id, mode: 'local' })
+  assert.equal(unchecked.selfChecked, false)
+  assert.deepEqual(unchecked.admittedPermissions, [])
+  assert.equal(unchecked.workflowRevision, 1)
+  const stored = JSON.parse(await readFile(join(node.tasksDir, unchecked.taskId, 'task.json'), 'utf8'))
+  assert.equal(stored.selfChecked, false)
+  assert.deepEqual(stored.admittedPermissions, [])
+  const finished = await node.waitForTask(unchecked.taskId)
+  assert.equal(finished.status, 'succeeded')
+  assert.equal(finished.selfChecked, false)
+  await config.checkWorkflow(draft.id)
+  const checked = await node.createTask({ title: '已自检任务', description: '补自检后运行', workflowId: draft.id, mode: 'local' })
+  assert.equal(checked.selfChecked, true)
+  assert.deepEqual(checked.admittedPermissions.map(item => item.action), ['read'])
+  const checkedFinished = await node.waitForTask(checked.taskId)
+  assert.equal(checkedFinished.status, 'succeeded')
+  assert.equal(checkedFinished.selfChecked, true)
+})
+
 test('AI 只能从节点现有资源和动作中组合草稿，未知引用不会变成授权', async () => {
-  const llm = { async *stream() { yield { type: 'text-delta', text: JSON.stringify({ name: '草稿', description: '读源码', templateId: 'probe', resources: ['source', 'unknown'], permissions: [{ resourceId: 'source', action: 'read', required: true }, { resourceId: 'unknown', action: 'deploy', required: true }, { resourceId: 'source', action: 'invented' }] }) }; yield { type: 'finish', reason: 'stop' } } }
+  const llm = { async *stream() { yield { type: 'text-delta', text: JSON.stringify({ name: '草稿', description: '读源码', templateId: 'probe', resources: ['source', 'unknown'], permissions: [{ resourceId: 'source', action: 'read', required: true }, { resourceId: 'unknown', action: 'deploy', required: true }, { resourceId: 'source', action: 'invented' }] }) }; yield { type: 'finish', reason: { kind: 'stop' } } } }
   const ctx = { get: name => name === 'llm' ? llm : undefined }
   const draft = await composeWorkflowDraft(ctx, { provider: 'p', model: 'm' }, { description: '读源码', resources: [{ id: 'source', name: '源码', kind: 'local', ceiling: [{ action: 'read' }], actions: ['read', 'edit_workspace'] }], actions: { read: { label: '读取' } } })
   assert.equal(draft.templateId, undefined, '草稿生成器不再返回执行模板')
@@ -180,7 +222,7 @@ test('模型目录来自 DSH 服务，真实探测直接调用无工具的小请
   const llm = {
     listProviders: () => [{ id: 'p1', name: 'Provider 1' }],
     listModels: async () => [{ id: 'm1', name: 'Model 1' }],
-    async *stream(options) { calls.push(options); yield { type: 'text-delta', text: 'OK' }; yield { type: 'finish', reason: 'stop' } },
+    async *stream(options) { calls.push(options); yield { type: 'text-delta', text: 'OK' }; yield { type: 'finish', reason: { kind: 'stop' } } },
   }
   const ctx = { get: name => name === 'llm' ? llm : name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'p1', model: 'm1' }) } : undefined }
   const access = createDshModelAccess(ctx)
@@ -192,6 +234,208 @@ test('模型目录来自 DSH 服务，真实探测直接调用无工具的小请
   assert.equal(calls.length, 1)
   assert.equal(calls[0].tools, undefined)
   assert.equal(calls[0].messages[0].role, 'user')
+})
+
+test('工作流草稿：error 与 aborted finish 透出真实失败，不支持的推理强度给出可操作提示', async () => {
+  const ctxFor = chunks => ({ get: name => name === 'llm' ? { async *stream() { for (const chunk of chunks) yield chunk } } : undefined })
+  const unsupported = { type: 'finish', reason: { kind: 'error', failure: { code: 'UNSUPPORTED_REASONING_EFFORT', message: 'provider "lingbao" model "Qwen4-35B-A3B" does not support reasoning effort "high"' } } }
+  await assert.rejects(() => composeWorkflowDraft(ctxFor([unsupported]), { provider: 'lingbao', model: 'Qwen4-35B-A3B', reasoningEffort: 'high' }, { description: '读取源码', resources: [] }), error => {
+    assert.match(error.message, /模型调用失败：provider "lingbao" model "Qwen4-35B-A3B" does not support reasoning effort "high"（UNSUPPORTED_REASONING_EFFORT）/)
+    assert.match(error.message, /在节点配置中把推理强度留空或改为模型支持的值/)
+    assert.equal(error.message.includes('没有返回可识别的工作流 JSON'), false)
+    return true
+  })
+  await assert.rejects(() => composeWorkflowDraft(ctxFor([{ type: 'finish', reason: { kind: 'error', failure: { code: 'RATE_LIMIT', message: 'rate limited' } } }]), { provider: 'p', model: 'm' }, { description: 'x', resources: [] }), error => /模型调用失败：rate limited（RATE_LIMIT）/.test(error.message))
+  await assert.rejects(() => composeWorkflowDraft(ctxFor([{ type: 'text-delta', text: '{"name":"partial' }, { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'request aborted' } } }]), { provider: 'p', model: 'm' }, { description: 'x', resources: [] }), error => /模型调用已中止：request aborted（ABORTED）/.test(error.message))
+})
+
+test('工作流草稿：max-tokens 截断、无 finish、空响应和纯散文可区分，完整 JSON 仍成功', async () => {
+  const ctxFor = chunks => ({ get: name => name === 'llm' ? { async *stream() { for (const chunk of chunks) yield chunk } } : undefined })
+  const selection = { provider: 'p', model: 'm' }; const input = { description: 'x', resources: [] }
+  await assert.rejects(() => composeWorkflowDraft(ctxFor([{ type: 'text-delta', text: '{"name":"partial' }, { type: 'finish', reason: { kind: 'max-tokens', maxTokens: 512 } }]), selection, input), error => /模型输出达到 token 上限（512），工作流 JSON 被截断/.test(error.message))
+  await assert.rejects(() => composeWorkflowDraft(ctxFor([{ type: 'text-delta', text: '{"name":"partial' }, { type: 'finish', reason: { kind: 'max-tokens' } }]), selection, input), error => /模型输出达到 token 上限（4000），工作流 JSON 被截断/.test(error.message))
+  await assert.rejects(() => composeWorkflowDraft(ctxFor([{ type: 'text-delta', text: '{"name":"n","description":"d","resources":[],"permissions":[]}' }]), selection, input), error => /模型流没有正常结束。/.test(error.message))
+  await assert.rejects(() => composeWorkflowDraft(ctxFor([{ type: 'finish', reason: { kind: 'stop' } }]), selection, input), error => /模型返回了空响应。/.test(error.message))
+  await assert.rejects(() => composeWorkflowDraft(ctxFor([{ type: 'text-delta', text: '这段回复不是 JSON' }, { type: 'finish', reason: { kind: 'stop' } }]), selection, input), error => /模型没有返回可识别的工作流 JSON。/.test(error.message))
+  await assert.rejects(() => composeWorkflowDraft(ctxFor([{ type: 'text-delta', text: '{"name":}' }, { type: 'finish', reason: { kind: 'stop' } }]), selection, input), error => /模型返回的 JSON 无法解析。/.test(error.message))
+  const complete = await composeWorkflowDraft(ctxFor([{ type: 'text-delta', text: '{"name":"n","description":"d","resources":[],"permissions":[]}' }, { type: 'finish', reason: { kind: 'max-tokens' } }]), selection, input)
+  assert.equal(complete.name, 'n')
+})
+
+test('工作流草稿：说明文字、代码围栏与干扰花括号下仍能提取合法 JSON', async () => {
+  const draftJson = JSON.stringify({ name: '草稿', description: 'd', flow: { name: '读取', task: 't', outcomes: [{ label: '完成', next: null, newSession: false }] }, resources: [], permissions: [] })
+  const text = '好的。注意 {示例} 占位符：\n```json\n' + draftJson + '\n```\n这样满足 {要求} 吗？'
+  const ctx = { get: name => name === 'llm' ? { async *stream() { yield { type: 'text-delta', text }; yield { type: 'finish', reason: { kind: 'stop' } } } } : undefined }
+  const draft = await composeWorkflowDraft(ctx, { provider: 'p', model: 'm' }, { description: 'x', resources: [] })
+  assert.equal(draft.name, '草稿')
+  assert.equal(draft.flow.name, '读取')
+  assert.deepEqual(draft.flow.outcomes, [{ label: '完成', next: null, newSession: false }])
+})
+
+test('工作流草稿：多个合法 JSON 时优先选中草稿字段最齐的对象', async () => {
+  const example = JSON.stringify({ name: '示例节点', task: '示例任务，不是草稿' })
+  const draftJson = JSON.stringify({ name: '草稿', description: 'd', flow: { name: '读取', task: 't', outcomes: [{ label: '完成', next: null, newSession: false }] }, resources: [], permissions: [] })
+  const text = '先看示例：' + example + '\n最终草稿：\n' + draftJson
+  const ctx = { get: name => name === 'llm' ? { async *stream() { yield { type: 'text-delta', text }; yield { type: 'finish', reason: { kind: 'stop' } } } } : undefined }
+  const draft = await composeWorkflowDraft(ctx, { provider: 'p', model: 'm' }, { description: 'x', resources: [] })
+  assert.equal(draft.name, '草稿')
+  assert.equal(draft.description, 'd')
+  assert.ok(draft.flow)
+  assert.equal(draft.flow.name, '读取')
+})
+
+test('工作流草稿：对象与数组尾逗号最小容错', async () => {
+  const text = '{"name":"n","description":"d","resources":[], "permissions":[],"flow":{"name":"a","task":"t","outcomes":[{"label":"完成","next":null,"newSession":false},]},}'
+  const ctx = { get: name => name === 'llm' ? { async *stream() { yield { type: 'text-delta', text }; yield { type: 'finish', reason: { kind: 'stop' } } } } : undefined }
+  const draft = await composeWorkflowDraft(ctx, { provider: 'p', model: 'm' }, { description: 'x', resources: [] })
+  assert.equal(draft.name, 'n')
+  assert.equal(draft.description, 'd')
+  assert.equal(draft.flow.name, 'a')
+  assert.deepEqual(draft.flow.outcomes, [{ label: '完成', next: null, newSession: false }])
+})
+
+test('工作流草稿：首次语法坏时进行一次修复重试并采用重试结果', async () => {
+  const broken = '{"name":"草稿","description":,"flow":{"name":"读取","task":"t","outcomes":[{"label":"完成","next":null,"newSession":false}]}}'
+  const fixed = JSON.stringify({ name: '草稿', description: '修复后', flow: { name: '读取', task: 't', outcomes: [{ label: '完成', next: null, newSession: false }] }, resources: [], permissions: [] })
+  const calls = []
+  const llm = { async *stream(options) { calls.push(options); yield { type: 'text-delta', text: calls.length === 1 ? broken : fixed }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+  const ctx = { get: name => name === 'llm' ? llm : undefined }
+  const draft = await composeWorkflowDraft(ctx, { provider: 'p', model: 'm' }, { description: 'x', resources: [] })
+  assert.equal(calls.length, 2)
+  assert.equal(draft.name, '草稿')
+  assert.equal(draft.description, '修复后')
+  assert.equal(draft.flow.name, '读取')
+  assert.equal(calls[1].purpose, 'dev-worker-workflow-draft-repair')
+  assert.equal(calls[1].provider, 'p')
+  assert.equal(calls[1].model, 'm')
+  assert.match(calls[1].system, /修正为一个合法 JSON 对象/)
+  const focus = calls[1].messages[0].content[0].text
+  assert.ok(focus.includes('修正为合法 JSON 对象'))
+  assert.ok(focus.includes('"name":"草稿"'))
+  assert.ok(focus.length < 7000)
+})
+
+test('工作流草稿：修复重试仍失败时明确拒绝且只重试一次', async () => {
+  const calls = []
+  const llm = { async *stream(options) { calls.push(options); yield { type: 'text-delta', text: '{"name":}' }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+  const ctx = { get: name => name === 'llm' ? llm : undefined }
+  await assert.rejects(() => composeWorkflowDraft(ctx, { provider: 'p', model: 'm' }, { description: 'x', resources: [] }), error => /模型返回的 JSON 无法解析。/.test(error.message))
+  assert.equal(calls.length, 2)
+})
+
+test('工作流草稿：修复重试输入长度受限', async () => {
+  const broken = '{"name":"' + 'x'.repeat(9000) + '",,}'
+  const fixed = JSON.stringify({ name: 'n', description: 'd', resources: [], permissions: [] })
+  const calls = []
+  const llm = { async *stream(options) { calls.push(options); yield { type: 'text-delta', text: calls.length === 1 ? broken : fixed }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+  const draft = await composeWorkflowDraft({ get: name => name === 'llm' ? llm : undefined }, { provider: 'p', model: 'm' }, { description: 'x', resources: [] })
+  assert.equal(draft.name, 'n')
+  assert.equal(calls.length, 2)
+  const focus = calls[1].messages[0].content[0].text
+  assert.ok(focus.length <= '把下面的内容修正为合法 JSON 对象：\n'.length + 6000)
+})
+
+test('workflow-draft-json：花括号配对感知字符串与转义，尾逗号修复与候选选择', () => {
+  const tricky = 'pre {"a":"has { } and \\" inside"} post'
+  const spans = extractJsonObjects(tricky)
+  assert.ok(spans.length >= 1)
+  assert.equal(parseJsonLenient(spans[0].text).a, 'has { } and " inside')
+  assert.equal(stripTrailingCommas('[1, 2, ]'), '[1, 2 ]')
+  assert.equal(stripTrailingCommas('{"k":"a,b","n":[1,2,]}'), '{"k":"a,b","n":[1,2]}')
+  assert.equal(parseJsonLenient('{"bad":,}'), null)
+  assert.equal(pickWorkflowDraftCandidate('没有花括号'), null)
+  const draftJson = JSON.stringify({ name: '草稿', description: 'd', flow: { name: 'a', task: 't', outcomes: [] }, resources: [], permissions: [] })
+  const example = JSON.stringify({ name: '示例', task: 't' })
+  assert.equal(pickWorkflowDraftCandidate(example + ' ' + draftJson).value.name, '草稿')
+  assert.equal(pickWorkflowDraftCandidate(draftJson + ' ' + example).value.name, '草稿')
+})
+
+test('工作流草稿：提示词要求 flow 节点树，模型返回嵌套 flow 时归一化返回且丢弃多余字段', async () => {
+  const calls = []
+  const llm = { async *stream(options) { calls.push(options); yield { type: 'text-delta', text: JSON.stringify({ name: '草稿', description: '读源码', flow: { name: '读取并梳理代码', task: '读取源码目录，梳理模块结构与入口，输出要点清单', id: 'should-drop', outcomes: [{ label: '梳理完成', next: { name: '分析改进点', task: '基于梳理结果分析可改进之处', id: 'drop-too', outcomes: [{ label: '分析完成', next: null, newSession: true }] } }, { label: '无法读取', next: null, newSession: true }] }, resources: ['source'], permissions: [{ resourceId: 'source', action: 'read', required: true }] }) }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+  const ctx = { get: name => name === 'llm' ? llm : undefined }
+  const draft = await composeWorkflowDraft(ctx, { provider: 'p', model: 'm' }, { description: '读源码', resources: [{ id: 'source', name: '源码', kind: 'local', ceiling: [{ action: 'read' }], actions: ['read'] }], actions: { read: { label: '读取' } } })
+  assert.deepEqual(draft.flow, {
+    name: '读取并梳理代码',
+    task: '读取源码目录，梳理模块结构与入口，输出要点清单',
+    outcomes: [
+      { label: '梳理完成', next: { name: '分析改进点', task: '基于梳理结果分析可改进之处', outcomes: [{ label: '分析完成', next: null, newSession: true }] }, newSession: false },
+      { label: '无法读取', next: null, newSession: true },
+    ],
+  })
+  const system = calls[0].system
+  assert.match(system, /"flow":节点流程树/)
+  assert.match(system, /outcomes/)
+  assert.match(system, /newSession/)
+  assert.match(system, /启动节点/)
+  assert.match(system, /至少一条结论/)
+  assert.match(system, /示例 flow/)
+  assert.match(system, /而不是只输出名称和简介/)
+  assert.match(system, /整个回复只能有这一个 JSON 对象/)
+})
+
+test('工作流草稿：flow 缺失或畸形时归一化为空且不阻断，保存沿用现有行为', async t => {
+  const ctxFor = text => ({ get: name => name === 'llm' ? { async *stream() { yield { type: 'text-delta', text }; yield { type: 'finish', reason: { kind: 'stop' } } } } : undefined })
+  const selection = { provider: 'p', model: 'm' }; const input = { description: 'x', resources: [] }
+  const missing = await composeWorkflowDraft(ctxFor(JSON.stringify({ name: 'n', description: 'd', resources: [], permissions: [] })), selection, input)
+  assert.equal(missing.flow, null)
+  const malformed = await composeWorkflowDraft(ctxFor(JSON.stringify({ name: 'n', description: 'd', flow: ['坏', 1], resources: [], permissions: [] })), selection, input)
+  assert.equal(malformed.flow, null)
+  const stringFlow = await composeWorkflowDraft(ctxFor(JSON.stringify({ name: 'n', description: 'd', flow: '字符串', resources: [], permissions: [] })), selection, input)
+  assert.equal(stringFlow.flow, null)
+  const { config } = await readyNode(t, { extra: { workflowComposer: async () => ({ name: '读源码', description: '读取', resources: ['source'], permissions: [] }) } })
+  const result = await config.composeWorkflow('读源码')
+  assert.equal(result.draft.flow, null)
+  assert.equal(result.note.includes('节点流程'), false)
+  const saved = await config.saveWorkflow({ ...result.draft, flow: '畸形' })
+  assert.equal(saved.draft.flow, null)
+})
+
+test('composeWorkflow 保留并归一化模型 flow，保存发布后 flow 仍在', async t => {
+  const { config } = await readyNode(t, {
+    extra: {
+      workflowComposer: async () => ({
+        name: '读码并总结', description: '读取源码并汇总结论',
+        resources: ['source'], permissions: [{ resourceId: 'source', action: 'read', required: true }],
+        flow: {
+          name: '读取源码', task: '读取源码目录并梳理结构',
+          outcomes: [
+            { label: '读取完成', next: { name: '汇总结论', task: '汇总读取结果', outcomes: [{ label: '完成', next: null, newSession: false }] } },
+            { label: '读取失败', next: null, newSession: false },
+          ],
+        },
+      }),
+    },
+  })
+  const result = await config.composeWorkflow('读取源码并总结')
+  assert.equal(result.draft.flow.name, '读取源码')
+  assert.equal(result.draft.flow.outcomes[0].next.name, '汇总结论')
+  assert.equal(result.draft.flow.outcomes[0].newSession, false)
+  assert.match(result.note, /节点流程/)
+  const saved = await config.saveWorkflow({ ...result.draft })
+  assert.equal(saved.draft.flow.outcomes[0].next.name, '汇总结论')
+  await config.checkWorkflow(saved.id)
+  const published = await config.publishWorkflow(saved.id)
+  assert.equal(published.published.flow.outcomes[0].label, '读取完成')
+  const view = (await config.workflowsView()).workflows.find(item => item.id === saved.id)
+  assert.equal(view.draft.flow.outcomes[0].next.outcomes[0].label, '完成')
+})
+
+test('模型自检读取 finish reason：error 与 aborted 不通过，max-tokens 可达，无 finish 不通过', async () => {
+  const probeFor = chunks => createDshModelAccess({ get: name => name === 'llm' ? { async *stream() { for (const chunk of chunks) yield chunk } } : undefined }).probe({ provider: 'p', model: 'm' })
+  const error = await probeFor([{ type: 'finish', reason: { kind: 'error', failure: { code: 'UNSUPPORTED_REASONING_EFFORT', message: 'reasoning effort not supported' } } }])
+  assert.equal(error.ok, false)
+  assert.match(error.message, /模型调用失败：reasoning effort not supported（UNSUPPORTED_REASONING_EFFORT）/)
+  assert.match(error.message, /在节点配置中把推理强度留空或改为模型支持的值/)
+  const aborted = await probeFor([{ type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'request aborted' } } }])
+  assert.equal(aborted.ok, false)
+  assert.match(aborted.message, /模型调用已中止：request aborted（ABORTED）/)
+  const capped = await probeFor([{ type: 'finish', reason: { kind: 'max-tokens' } }])
+  assert.deepEqual(capped, { ok: true, message: '模型已响应，但达到探测输出上限。' })
+  const unfinished = await probeFor([{ type: 'text-delta', text: 'OK' }])
+  assert.deepEqual(unfinished, { ok: false, message: '模型流没有正常结束。' })
+  const stopped = await probeFor([{ type: 'text-delta', text: 'OK' }, { type: 'finish', reason: { kind: 'stop' } }])
+  assert.deepEqual(stopped, { ok: true, message: '模型返回了完整响应。' })
 })
 
 test('工作流定义不再携带执行模板：视图无 templates，输入残留 templateId 被忽略', async t => {
@@ -246,6 +490,7 @@ test('已发布工作流统一走通用 DSH Agent：固定修订、只带选中�
   assert.equal(done.workflowRevision, 1)
   assert.equal(done.workflowName, '读取源码')
   assert.deepEqual(done.admittedPermissions.map(item => item.action), ['read'])
+  assert.equal(done.selfChecked, true)
   assert.equal(done.mode, 'local')
   assert.equal(done.autoRoute, undefined, '工作流任务不自动转发')
   assert.equal(received.length, 1)
@@ -276,4 +521,378 @@ test('工作流选中的资源不在生效配置时自检阻断', async t => {
   const check = await config.checkWorkflow(draft.id)
   assert.equal(check.ok, false)
   assert.ok(check.blockers.some(item => item.code === 'RESOURCE_NOT_FOUND' && item.resourceId === 'ghost'))
+})
+
+test('AI 草稿提议新资源：无效提案被过滤，权限引用跟随提案校验', async t => {
+  let captured = null
+  const { config } = await readyNode(t, {
+    extra: {
+      workflowComposer: async input => {
+        captured = input
+        return {
+          name: '构建发布', description: '读取源码并提交发布仓库',
+          resources: ['source', 'new-1', 'no-loc', '-lead'],
+          permissions: [
+            { resourceId: 'source', action: 'read', required: true },
+            { resourceId: 'new-1', action: 'read', required: true },
+            { resourceId: 'new-1', action: 'deploy', required: true },
+            { resourceId: 'no-loc', action: 'read', required: true },
+          ],
+          proposedResources: [
+            { key: 'new-1', name: '发布仓库', kind: 'git', locator: 'https://example.com/repo.git', auth: { method: 'token', username: 'bot' }, ceiling: [{ action: 'read', scope: {} }, { action: 'publish_branch', scope: {} }, { action: 'deploy', scope: {} }] },
+            { key: 'new-1', name: '重复 key', kind: 'git', locator: 'https://example.com/other.git', ceiling: [] },
+            { key: 'no-loc', name: '缺地址', kind: 'git', ceiling: [] },
+            { key: 'rel-path', name: '相对路径', kind: 'local', locator: 'relative/dir', ceiling: [] },
+            { key: 'cred', name: '带凭据', kind: 'git', locator: 'https://example.com/x.git', auth: { method: 'token', token: 'glpat-should-be-dropped' }, ceiling: [] },
+            { key: 'source', name: '撞已有 id', kind: 'git', locator: 'https://example.com/y.git', ceiling: [] },
+            { key: '-lead', name: '非法 key', kind: 'git', locator: 'https://example.com/z.git', ceiling: [] },
+            { key: 'docker-1', name: '未知类型', kind: 'docker', locator: 'docker.io/x', ceiling: [] },
+          ],
+        }
+      },
+    },
+  })
+  const result = await config.composeWorkflow('读取源码并提交')
+  assert.equal(result.draft.name, '构建发布')
+  assert.deepEqual(result.draft.resources, ['source', 'new-1'])
+  assert.deepEqual(result.draft.permissions, [
+    { resourceId: 'source', action: 'read', scope: {}, required: true },
+    { resourceId: 'new-1', action: 'read', scope: {}, required: true },
+  ])
+  assert.deepEqual(result.draft.proposedResources, [{ key: 'new-1', name: '发布仓库', kind: 'git', locator: 'https://example.com/repo.git', auth: { method: 'token', username: 'bot' }, ceiling: [{ action: 'read', scope: {} }, { action: 'publish_branch', scope: {} }] }])
+  assert.equal(captured.resourceTypes.git.label, 'Git')
+  assert.equal(JSON.stringify(captured).includes('credentialRef'), false)
+  assert.match(result.note, /提议的新资源会在发布或自检时写入节点配置/)
+})
+
+test('保存草稿把有效提案创建为节点资源并绑定真实 ID，重复保存不重复创建', async t => {
+  const { config, root } = await readyNode(t)
+  const desiredBefore = config.state.node.desired.revision
+  const appliedBefore = config.state.node.applied.revision
+  const saved = await config.saveWorkflow({
+    name: '构建发布', description: '读取源码并提交发布仓库',
+    resources: ['source', 'new-1', 'bad'],
+    permissions: [
+      { resourceId: 'source', action: 'read', required: true },
+      { resourceId: 'new-1', action: 'read', scope: {}, required: true },
+      { resourceId: 'new-1', action: 'publish_branch', scope: {}, required: true },
+      { resourceId: 'bad', action: 'read', required: true },
+    ],
+    proposedResources: [
+      { key: 'new-1', name: '发布仓库', kind: 'git', locator: 'https://example.com/repo.git', auth: { method: 'token', username: 'bot' }, ceiling: [{ action: 'read', scope: {} }, { action: 'publish_branch', scope: {} }, { action: 'deploy', scope: {} }] },
+      { key: 'bad', name: '未知类型', kind: 'docker', locator: 'docker.io/x', ceiling: [] },
+    ],
+  })
+  assert.equal(saved.draft.proposedResources, undefined)
+  const newId = saved.draft.resources.find(id => id !== 'source')
+  assert.match(newId, /^resource-[0-9a-f-]+$/)
+  assert.deepEqual(saved.draft.resources, ['source', newId])
+  assert.deepEqual(saved.draft.permissions.map(item => [item.resourceId, item.action]), [['source', 'read'], [newId, 'read'], [newId, 'publish_branch']])
+  assert.equal(config.state.node.desired.revision, desiredBefore + 1)
+  assert.equal(config.state.node.applied.revision, appliedBefore)
+  const created = config.state.node.desired.resources.find(resource => resource.id === newId)
+  assert.equal(created.name, '发布仓库')
+  assert.equal(created.kind, 'git')
+  assert.equal(created.locator, 'https://example.com/repo.git')
+  assert.equal(created.auth.method, 'token')
+  assert.equal(created.auth.username, 'bot')
+  assert.equal(created.auth.credentialRef, 'node-resource-' + newId)
+  assert.deepEqual(created.ceiling.map(grant => grant.action), ['read', 'publish_branch'])
+  assert.equal(config.state.node.applied.resources.some(resource => resource.id === newId), false)
+  const persisted = JSON.parse(await readFile(join(root, 'configuration.json'), 'utf8'))
+  assert.equal(persisted.node.desired.resources.some(resource => resource.id === newId), true)
+  const resaved = await config.saveWorkflow({ ...saved.draft }, { expectedRevision: saved.draft.revision })
+  assert.equal(config.state.node.desired.resources.filter(resource => resource.id === newId).length, 1)
+  assert.equal(config.state.node.desired.revision, desiredBefore + 1)
+  assert.deepEqual(resaved.draft.resources, saved.draft.resources)
+})
+
+test('保存失败不留半成品：校验失败时提案不写入节点配置，凭据字段提案被过滤', async t => {
+  const { config, root } = await readyNode(t)
+  const desiredBefore = config.state.node.desired.revision
+  await assert.rejects(() => config.saveWorkflow({ name: '空说明', description: '', resources: ['new-1'], proposedResources: [{ key: 'new-1', name: '仓库', kind: 'git', locator: 'https://example.com/r.git', ceiling: [] }] }), error => error.code === 'WORKFLOW_DESCRIPTION_REQUIRED')
+  assert.equal(config.state.node.desired.revision, desiredBefore)
+  assert.equal(Object.keys(config.state.workflows.records).length, 0)
+  assert.equal((await readFile(join(root, 'configuration.json'), 'utf8')).includes('new-1'), false)
+  const saved = await config.saveWorkflow({
+    name: '仅已有资源', description: '读取源码',
+    resources: ['source', 'cred-1', 'source'],
+    permissions: [{ resourceId: 'source', action: 'read', required: true }, { resourceId: 'cred-1', action: 'read', required: true }],
+    proposedResources: [
+      { key: 'cred-1', name: '带凭据', kind: 'git', locator: 'https://example.com/x.git', auth: { method: 'token', password: 'should-be-dropped' }, ceiling: [] },
+      { key: 'source', name: '撞已有 id', kind: 'git', locator: 'https://example.com/y.git', ceiling: [] },
+    ],
+  })
+  assert.deepEqual(saved.draft.resources, ['source'])
+  assert.equal(config.state.node.desired.revision, desiredBefore)
+  assert.equal(config.state.node.desired.resources.length, 1)
+})
+
+test('提议资源未生效或自检失败也能发布；补凭据自检通过后发布版本自检完成', async t => {
+  const { config, root, secrets } = await readyNode(t)
+  const repo2 = join(root, 'deploy-dir'); await mkdir(repo2, { recursive: true })
+  const saved = await config.saveWorkflow({
+    name: '提交发布', description: '读取并提交发布目录',
+    resources: ['source', 'new-1'],
+    permissions: [
+      { resourceId: 'source', action: 'read', required: true },
+      { resourceId: 'new-1', action: 'read', scope: {}, required: true },
+    ],
+    proposedResources: [{ key: 'new-1', name: '发布目录', kind: 'local', locator: repo2, auth: { method: 'token', username: 'bot' }, ceiling: [{ action: 'read', scope: {} }] }],
+  })
+  const newId = saved.draft.resources.find(id => id !== 'source')
+  const unchecked = await config.publishWorkflow(saved.id)
+  assert.equal(unchecked.selfChecked, false)
+  assert.equal(unchecked.availability.available, true)
+  assert.equal(unchecked.availability.selfChecked, false)
+  assert.ok(unchecked.availability.blockers.some(item => item.code === 'WORKFLOW_NOT_CHECKED'))
+  assert.deepEqual(unchecked.availability.effective, [])
+  const firstCheck = await config.checkWorkflow(saved.id)
+  assert.equal(firstCheck.ok, false)
+  assert.ok(firstCheck.blockers.some(item => item.code === 'RESOURCE_NOT_FOUND' && item.resourceId === newId))
+  const failedPublish = await config.publishWorkflow(saved.id)
+  assert.equal(failedPublish.selfChecked, false)
+  assert.ok(failedPublish.availability.blockers.some(item => item.code === 'RESOURCE_NOT_FOUND'))
+  assert.deepEqual(failedPublish.availability.effective, [])
+  const view = await config.nodeView()
+  const checked = await config.checkNode()
+  assert.equal(checked.canStart, true)
+  assert.equal(checked.resources[newId].status, 'blocked')
+  assert.equal(checked.resources[newId].message, '尚未保存登录凭据。')
+  await config.apply({ expectedRevision: view.desired.revision })
+  const blockedCheck = await config.checkWorkflow(saved.id)
+  assert.equal(blockedCheck.ok, false)
+  assert.ok(blockedCheck.blockers.some(item => item.code === 'CAPABILITY_UNAVAILABLE' && item.resourceId === newId))
+  const blockedPublish = await config.publishWorkflow(saved.id)
+  assert.equal(blockedPublish.selfChecked, false)
+  assert.ok(blockedPublish.availability.blockers.some(item => item.code === 'CAPABILITY_UNAVAILABLE'))
+  const denied = config.authorizeAction({ workflowId: saved.id, workflowRevision: 1, resourceId: newId, action: 'read', scope: {} })
+  assert.equal(denied.allowed, false)
+  assert.equal(denied.code, 'WORKFLOW_NOT_SELF_CHECKED')
+  const blockedAdmission = await config.admit({ workflowId: saved.id, mode: 'local' })
+  assert.equal(blockedAdmission.selfChecked, false)
+  assert.deepEqual(blockedAdmission.effectivePermissions, [])
+  await config.setResourceSecret(newId, 'deploy-token')
+  assert.equal(secrets.values.get('node-resource-' + newId), 'deploy-token')
+  const resourceCheck = await config.checkResource(newId)
+  assert.equal(resourceCheck.status, 'ok')
+  const readyCheck = await config.checkWorkflow(saved.id)
+  assert.equal(readyCheck.ok, true)
+  const readyView = await config.publishWorkflow(saved.id)
+  assert.ok(config.state.workflows.records[saved.id].published)
+  assert.equal(readyView.selfChecked, true)
+  assert.equal(readyView.availability.selfChecked, true)
+  const admission = await config.admit({ workflowId: saved.id, mode: 'local' })
+  assert.equal(admission.selfChecked, true)
+  assert.deepEqual(admission.effectivePermissions.map(item => item.resourceId).sort(), ['source', newId].sort())
+})
+
+test('生成输入不含凭据值与凭据引用', async t => {
+  let captured = null
+  const { config, root } = await makeConfig(t, {
+    extra: {
+      commandRunner: async () => ({ ok: true, stdout: 'refs', stderr: '' }),
+      workflowComposer: async input => { captured = input; return { name: '读取', description: '读取仓库', resources: [], permissions: [] } },
+    },
+  })
+  const view = await config.nodeView()
+  const saved = await config.saveDesired({ ...view.desired, resources: [{ id: 'tokres', name: '私有仓库', kind: 'git', locator: 'https://example.com/r.git', auth: { method: 'token', username: 'bot' }, ceiling: [{ action: 'read', scope: {} }] }] }, { expectedRevision: view.desired.revision })
+  const check = await config.checkNode()
+  assert.equal(check.resources.tokres.status, 'blocked')
+  await config.apply({ expectedRevision: saved.desired.revision })
+  await config.setResourceSecret('tokres', 'super-secret-token-value')
+  await config.checkResource('tokres')
+  await config.composeWorkflow('读取一下私有仓库')
+  const inputText = JSON.stringify(captured)
+  assert.equal(inputText.includes('super-secret-token-value'), false)
+  assert.equal(inputText.includes('node-resource-'), false)
+  assert.equal(inputText.includes('credentialRef'), false)
+  assert.equal(inputText.includes('"auth"'), false)
+  assert.deepEqual(captured.resources.map(resource => resource.id), ['tokres'])
+  const persisted = await readFile(join(root, 'configuration.json'), 'utf8')
+  assert.equal(persisted.includes('super-secret-token-value'), false)
+})
+
+test('生成输入独立上限：4000 以上完整传给模型，超过 20000 明确报错，输出说明仍限 4000', async () => {
+  const calls = []
+  const llm = { async *stream(options) { calls.push(options); yield { type: 'text-delta', text: JSON.stringify({ name: 'n', description: 'd', resources: [], permissions: [] }) }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+  const ctx = { get: name => name === 'llm' ? llm : undefined }
+  const long = 'a'.repeat(8000)
+  const draft = await composeWorkflowDraft(ctx, { provider: 'p', model: 'm' }, { description: long, resources: [], actions: {} })
+  assert.equal(draft.description, 'd')
+  assert.equal(calls.length, 1)
+  assert.match(calls[0].system, /绝不能输出任何凭据值/)
+  const user = JSON.parse(calls[0].messages[0].content[0].text)
+  assert.equal(user.request, long)
+  await assert.rejects(() => composeWorkflowDraft(ctx, { provider: 'p', model: 'm' }, { description: 'b'.repeat(20001), resources: [], actions: {} }), error => error.message.includes('生成输入超过 20000 字符上限（当前 20001）'))
+  const longOutput = { async *stream() { yield { type: 'text-delta', text: JSON.stringify({ name: 'n', description: 'c'.repeat(5000), resources: [], permissions: [] }) }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+  const capped = await composeWorkflowDraft({ get: name => name === 'llm' ? longOutput : undefined }, { provider: 'p', model: 'm' }, { description: 'x', resources: [], actions: {} })
+  assert.equal(capped.description.length, 4000)
+})
+
+test('发布后同修订补自检会更新已发布版本的自检状态', async t => {
+  const { config } = await readyNode(t)
+  const draft = await config.saveWorkflow({ name: '读代码', description: '检查源码', resources: ['source'], permissions: [{ resourceId: 'source', action: 'read', required: true }] })
+  await config.publishWorkflow(draft.id)
+  assert.equal(config.state.workflows.checks[draft.id].published, null)
+  assert.equal((await config.workflowsView()).workflows[0].selfChecked, false)
+  const check = await config.checkWorkflow(draft.id)
+  assert.equal(check.ok, true)
+  const checks = config.state.workflows.checks[draft.id]
+  assert.equal(checks.published.revision, 1)
+  assert.equal(checks.published.ok, true)
+  const record = config.state.workflows.records[draft.id]
+  const availability = config.workflowAvailability(record)
+  assert.equal(availability.available, true)
+  assert.equal(availability.selfChecked, true)
+  assert.equal((await config.workflowsView()).workflows[0].selfChecked, true)
+  const admission = await config.admit({ workflowId: draft.id, mode: 'local' })
+  assert.equal(admission.selfChecked, true)
+  assert.deepEqual(admission.effectivePermissions.map(item => item.action), ['read'])
+  const allowed = config.authorizeAction({ workflowId: draft.id, workflowRevision: 1, resourceId: 'source', action: 'read', scope: {} })
+  assert.equal(allowed.allowed, true)
+})
+
+test('草稿改动后自检只更新草稿，不误同步旧发布版本', async t => {
+  const { config } = await readyNode(t)
+  const draft = await config.saveWorkflow({ name: '读代码', description: '检查源码', resources: ['source'], permissions: [{ resourceId: 'source', action: 'read', required: true }] })
+  await config.checkWorkflow(draft.id)
+  await config.publishWorkflow(draft.id)
+  const publishedBefore = config.state.workflows.checks[draft.id].published
+  const edited = await config.saveWorkflow({ ...draft.draft, name: '改草稿' }, { expectedRevision: draft.draft.revision })
+  assert.equal(edited.draft.revision, 2)
+  const checked = await config.checkWorkflow(edited.id)
+  assert.equal(checked.revision, 2)
+  const checks = config.state.workflows.checks[draft.id]
+  assert.equal(checks.draft.revision, 2)
+  assert.equal(checks.published.revision, 1)
+  assert.equal(checks.published.checkedAt, publishedBefore.checkedAt)
+  const view = (await config.workflowsView()).workflows[0]
+  assert.equal(view.selfChecked, true)
+  assert.equal(view.availability.selfChecked, true)
+  const staleDraftAdmit = await config.admit({ workflowId: draft.id, mode: 'local' })
+  assert.equal(staleDraftAdmit.selfChecked, true)
+})
+
+test('selfCheckCompleted 反映当前生效修订的自检状态', async t => {
+  const { config } = await makeConfig(t)
+  assert.equal(config.selfCheckCompleted(), false)
+  const view = await config.nodeView()
+  await config.saveDesired({ ...view.desired, name: '待自检节点' }, { expectedRevision: view.desired.revision })
+  assert.equal(config.selfCheckCompleted(), false)
+  await config.checkNode()
+  assert.equal(config.selfCheckCompleted(), false)
+  await config.apply({ expectedRevision: config.state.node.desired.revision })
+  assert.equal(config.selfCheckCompleted(), true)
+})
+
+test('固定模型不可用时自检降级，selfCheckCompleted 为 false', async t => {
+  const { config } = await makeConfig(t, { probe: model => model.model !== 'fixed-model' })
+  const view = await config.nodeView()
+  await config.saveDesired({ ...view.desired, model: { mode: 'fixed', provider: 'fixed', model: 'fixed-model', reasoningEffort: '' } }, { expectedRevision: view.desired.revision })
+  const check = await config.checkNode()
+  assert.equal(check.canStart, true)
+  assert.equal(check.ok, false)
+  await config.apply({ expectedRevision: config.state.node.desired.revision })
+  assert.equal(config.selfCheckCompleted(), false)
+})
+
+test('flow 静默归一化：只 trim 与截断，异常结构归为空或默认值，不阻断保存', async t => {
+  const { config } = await readyNode(t)
+  const flow = {
+    name: '  发布检查  ',
+    task: '   检查源码并给出结论   ',
+    outcomes: [
+      { label: ' 通过 ', next: { name: ' 复核 ', task: '复核结论', outcomes: [{ label: '完成', next: null, newSession: false }] }, newSession: false },
+      { label: '通过', next: null, newSession: true },
+      '不是对象',
+      null,
+      { label: '失败', next: [], newSession: 'yes' },
+    ],
+  }
+  const saved = await config.saveWorkflow({ name: '流程工作流', description: '按节点树执行', resources: [], permissions: [], flow })
+  assert.equal(saved.draft.flow.name, '发布检查')
+  assert.equal(saved.draft.flow.task, '检查源码并给出结论')
+  assert.equal(saved.draft.flow.outcomes.length, 3)
+  assert.equal(saved.draft.flow.outcomes[0].label, '通过')
+  assert.equal(saved.draft.flow.outcomes[0].newSession, false)
+  assert.equal(saved.draft.flow.outcomes[0].next.name, '复核')
+  assert.equal(saved.draft.flow.outcomes[0].next.task, '复核结论')
+  assert.equal(saved.draft.flow.outcomes[0].next.outcomes[0].label, '完成')
+  assert.equal(saved.draft.flow.outcomes[0].next.outcomes[0].next, null)
+  assert.equal(saved.draft.flow.outcomes[1].label, '通过')
+  assert.equal(saved.draft.flow.outcomes[1].newSession, true)
+  assert.equal(saved.draft.flow.outcomes[1].next, null)
+  assert.equal(saved.draft.flow.outcomes[2].label, '失败')
+  assert.equal(saved.draft.flow.outcomes[2].next, null)
+  assert.equal(saved.draft.flow.outcomes[2].newSession, false)
+
+  const truncated = await config.saveWorkflow({ name: '截断检查', description: 'd', resources: [], permissions: [], flow: { name: 'n'.repeat(200), task: 'x'.repeat(20001), outcomes: [{ label: 'l'.repeat(200), next: null, newSession: false }] } })
+  assert.equal(truncated.draft.flow.name.length, 160)
+  assert.equal(truncated.draft.flow.task.length, 20000)
+  assert.equal(truncated.draft.flow.outcomes[0].label.length, 160)
+
+  const cleared = await config.saveWorkflow({ name: '异常结构', description: 'd', resources: [], permissions: [], flow: [] })
+  assert.equal(cleared.draft.flow, null)
+
+  let deep = { name: 'depth-0', task: 't', outcomes: [] }
+  for (let index = 1; index <= 40; index++) deep = { name: 'depth-' + index, task: 't', outcomes: [{ label: 'l', next: deep, newSession: false }] }
+  const deepSaved = await config.saveWorkflow({ name: '深嵌套', description: 'd', resources: [], permissions: [], flow: deep })
+  let node = deepSaved.draft.flow
+  let hops = 0
+  while (node && node.outcomes && node.outcomes[0] && node.outcomes[0].next) { node = node.outcomes[0].next; hops++ }
+  assert.equal(hops, 32)
+  assert.equal(node.name, 'depth-8')
+})
+
+test('flow 编辑语义：未传保留上一个，显式 null 清除，新工作流默认 null', async t => {
+  const { config } = await readyNode(t)
+  const flow = { name: '根', task: '根任务', outcomes: [{ label: '完成', next: null, newSession: false }] }
+  const first = await config.saveWorkflow({ name: '流程', description: 'd', resources: [], permissions: [], flow })
+  const edited = await config.saveWorkflow({ id: first.id, name: '流程改名', description: 'd', expectedRevision: first.draft.revision })
+  assert.equal(edited.draft.flow.name, '根')
+  assert.equal(edited.draft.flow.outcomes[0].label, '完成')
+  const cleared = await config.saveWorkflow({ id: first.id, name: '流程改名', description: 'd', expectedRevision: edited.draft.revision, flow: null })
+  assert.equal(cleared.draft.flow, null)
+  const plain = await config.saveWorkflow({ name: '无节点树', description: 'd', resources: [], permissions: [] })
+  assert.equal(plain.draft.flow, null)
+})
+
+test('flow 经保存、发布与 admit 进入任务 work 并传给执行器，无 flow 任务不受影响', async t => {
+  const { config, root } = await readyNode(t)
+  const flow = {
+    name: '根节点', task: '根任务',
+    outcomes: [{ label: '继续', next: { name: '下一节点', task: '下一节点任务', outcomes: [{ label: '完成', next: null, newSession: false }] }, newSession: true }],
+  }
+  const draft = await config.saveWorkflow({ name: '流程工作流', description: '按节点树执行', resources: [], permissions: [], flow })
+  await config.checkWorkflow(draft.id)
+  await config.publishWorkflow(draft.id)
+  const plainDraft = await config.saveWorkflow({ name: '普通工作流', description: '单轮执行', resources: [], permissions: [] })
+  await config.checkWorkflow(plainDraft.id)
+  await config.publishWorkflow(plainDraft.id)
+
+  const node = new NodeService({ rootDir: join(root, 'flow-pipeline-node'), defaultConfig: { enabled: true, host: '127.0.0.1', port: 0 } })
+  await node.init()
+  node.workflowGate = input => config.admit(input)
+  const received = []
+  node.workRunner = async work => { received.push(work); return { summary: '执行完成', artifacts: [] } }
+
+  const flowTask = await node.createTask({ title: '执行流程', description: '任务描述', workflowId: draft.id, mode: 'local' })
+  const flowDone = await node.waitForTask(flowTask.taskId)
+  assert.equal(flowDone.status, 'succeeded')
+  assert.equal(received.length, 1)
+  assert.deepEqual(received[0].flow, flow)
+  const stored = JSON.parse(await readFile(join(node.tasksDir, flowTask.taskId, 'task.json'), 'utf8'))
+  assert.deepEqual(stored.work.flow, flow)
+
+  const plainTask = await node.createTask({ title: '普通任务', description: '任务描述', workflowId: plainDraft.id, mode: 'local' })
+  const plainDone = await node.waitForTask(plainTask.taskId)
+  assert.equal(plainDone.status, 'succeeded')
+  assert.equal(received.length, 2)
+  assert.equal(received[1].flow, null)
+
+  const admission = await config.admit({ workflowId: draft.id, mode: 'local' })
+  assert.deepEqual(admission.flow, flow)
+  admission.flow.outcomes[0].next.name = '被篡改'
+  assert.equal(config.state.workflows.records[draft.id].published.flow.outcomes[0].next.name, '下一节点')
 })

@@ -53,7 +53,7 @@ async function startNode(t, name, { acceptWorkflows = [] } = {}) {
   const node = new NodeService({
     rootDir: join(temp, 'node'),
     defaultConfig: { enabled: true, host: '127.0.0.1', port: 0, offerTtlMs: 5000, taskDeadlineMs: 15000, maxHops: 3, acceptWorkflows },
-    logger, secretStore: secrets, fetchImpl,
+    logger, secretStore: secrets, fetchImpl, acceptDecisionMs: 40,
   })
   await node.init()
   const config = new NodeConfiguration({ rootDir: node.rootDir, nodeId: node.nodeId, secretStore: secrets, logger })

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
@@ -35,6 +35,7 @@ async function startNode(t, name) {
     },
     logger: { info() {}, warn() {} },
     secretStore: secrets,
+    acceptDecisionMs: 40,
   })
   await node.init()
   const router = new NodeRequestRouter({ nodeService: node, canAccessHuman: async () => true })
@@ -112,6 +113,7 @@ test('本机做不了时自动转发；接收节点任务中心可见并回传�
   assert.equal(receivedView.origin, 'remote')
   assert.equal(receivedView.title, '打包 Linux 版风控客户端')
   assert.equal(receivedView.status, 'succeeded')
+  assert.equal(receivedView.selfChecked, false)
   assert.equal(receivedView.sourceNodeId, a.node.nodeId)
   assert.equal(receivedView.result.summary, 'Linux 客户端打包完成')
   assert.equal(receivedView.mode, 'remote')
@@ -127,10 +129,12 @@ test('本机做不了时自动转发；接收节点任务中心可见并回传�
   const card = list.tasks.find(item => item.id === task.taskId)
   assert.ok(card, '接收节点任务中心必须输出接收的远端任务')
   assert.equal(card.origin, 'remote')
+  assert.equal(card.selfChecked, false)
   assert.equal(card.originLabel, '接收的远端任务')
   assert.equal(card.sourceLabel.includes('节点'), true)
   const detail = await center.get(task.taskId)
   assert.equal(detail.origin, 'remote')
+  assert.equal(detail.selfChecked, false)
   assert.equal(detail.sourceNodeId, a.node.nodeId)
   assert.equal(detail.title, '打包 Linux 版风控客户端')
   assert.equal(detail.files.length, 1)
@@ -139,6 +143,27 @@ test('本机做不了时自动转发；接收节点任务中心可见并回传�
   const restarted = new NodeService({ rootDir: b.node.rootDir, secretStore: b.secrets, logger: { info() {}, warn() {} } })
   await restarted.init()
   assert.ok((await restarted.listTasks()).some(item => item.taskId === task.taskId && item.origin === 'remote'))
+})
+
+test('执行节点自检完成时源任务、远端副本与任务中心均记录自检状态', async t => {
+  const a = await startNode(t, 'selfcheck-a')
+  const b = await startNode(t, 'selfcheck-b')
+  a.node.workRunner = async () => { throw cannotHandle() }
+  b.node.workRunner = async () => ({ summary: '远端自检完成', artifacts: [] })
+  b.node.selfCheckProvider = () => true
+  await a.node.addPeer(b.base, b.linkToken)
+  const created = await a.node.createTask({ title: '自检任务', description: '远端执行并记录自检状态' })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 10000 })
+  assert.equal(task.status, 'succeeded')
+  assert.equal(task.selfChecked, true)
+  assert.equal(task.attempt.candidateSelfChecked, true)
+  const receivedView = (await b.node.listTasks()).find(item => item.taskId === task.taskId)
+  assert.equal(receivedView.selfChecked, true)
+  const center = new TaskCenter({ nodeService: b.node })
+  const card = (await center.list({})).tasks.find(item => item.id === task.taskId)
+  assert.equal(card.selfChecked, true)
+  const detail = await center.get(task.taskId)
+  assert.equal(detail.selfChecked, true)
 })
 
 test('本机可以完成时不向节点广播，也不产生远端任务', async t => {
@@ -181,4 +206,37 @@ test('通用任务工具不再把 mode 或工作流类型列为输入', async t 
   const task = await a.node.waitForTask(result.taskId)
   assert.equal(task.status, 'succeeded')
   assert.equal(task.result.summary, '工具提交完成')
+})
+
+test('flow 随任务 work 快照保存并原样转发给执行节点', async t => {
+  const a = await startNode(t, 'flow-source')
+  const b = await startNode(t, 'flow-exec')
+  const flow = { name: '根节点', task: '根任务', outcomes: [{ label: '完成', next: null, newSession: false }] }
+  const received = []
+  a.node.workflowGate = async () => ({ workflow: 'work', flow })
+  a.node.workRunner = async () => { throw cannotHandle('源节点无法执行该节点树任务') }
+  b.node.workRunner = async work => { received.push(work); return { summary: '远端流程完成', artifacts: [] } }
+  await a.node.addPeer(b.base, b.linkToken)
+  const created = await a.node.createTask({ title: '流程任务', description: '按节点树执行', workflow: 'configured-workflow' })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 10000 })
+  assert.equal(task.status, 'succeeded')
+  assert.equal(task.mode, 'network')
+  assert.equal(task.result.summary, '远端流程完成')
+  assert.equal(received.length, 1)
+  assert.deepEqual(received[0].flow, flow)
+  const stored = JSON.parse(await readFile(join(a.node.tasksDir, created.taskId, 'task.json'), 'utf8'))
+  assert.deepEqual(stored.work.flow, flow)
+})
+
+test('无 flow 的普通任务 work.flow 为 null 且任务快照不含 flow 字段', async t => {
+  const a = await startNode(t, 'plain-flow')
+  const calls = []
+  a.node.workRunner = async work => { calls.push(work); return { summary: '完成', artifacts: [] } }
+  const created = await a.node.createTask({ title: '普通任务', description: '没有节点树' })
+  const task = await a.node.waitForTask(created.taskId)
+  assert.equal(task.status, 'succeeded')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].flow, null)
+  const stored = JSON.parse(await readFile(join(a.node.tasksDir, created.taskId, 'task.json'), 'utf8'))
+  assert.equal('flow' in stored.work, false)
 })

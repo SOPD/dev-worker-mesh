@@ -102,6 +102,7 @@ export async function apply(ctx, _config = {}) {
   const appliedNodeConfig = nodeConfiguration.state.node.applied
   await nodeService.saveConfigPatch({ enabled: true, host: appliedNodeConfig.host, port: appliedNodeConfig.port })
   nodeService.workflowGate = input => nodeConfiguration.admit(input)
+  nodeService.selfCheckProvider = () => nodeConfiguration.selfCheckCompleted()
   nodeService.workResourcesProvider = () => (nodeConfiguration.state.node.applied.resources || [])
     .filter(resource => resource.kind === 'git')
     .map(resource => ({ id: resource.id, name: resource.name, kind: resource.kind, locator: resource.locator }))

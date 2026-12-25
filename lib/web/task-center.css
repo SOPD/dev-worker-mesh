@@ -82,6 +82,10 @@ textarea{resize:vertical;min-height:132px}
 .form-grid{display:grid;gap:14px}
 .field{min-width:0}
 .form-actions{display:flex;justify-content:flex-end;margin-top:16px}
+.composer .panel-head{margin-bottom:0}
+.composer textarea{min-height:150px}
+.composer-error{margin:0}
+.composer-actions{gap:9px;flex-wrap:wrap}
 .file-input{padding:8px 10px;background:var(--surface-soft);font-size:13px}
 .type-tabs{display:flex;align-items:center;gap:4px;overflow-x:auto;padding:5px;margin:0 0 12px;background:#e1ebef;border:1px solid #d7e3e8;border-radius:14px;scrollbar-width:thin}
 .type-tab{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;border:0;border-radius:10px;background:transparent;color:#436171;padding:9px 13px;font-weight:630;white-space:nowrap}

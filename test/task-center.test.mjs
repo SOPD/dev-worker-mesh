@@ -48,6 +48,7 @@ test('任务中心只投影节点任务，详情可读且不泄露内部路径',
   assert.equal(item.typeLabel, '通用任务')
   assert.equal(item.statusGroup, 'succeeded')
   assert.equal(item.fileCount, 1)
+  assert.equal(item.selfChecked, false)
   assert.equal(JSON.stringify(listed).includes(h.temp), false)
   assert.equal(JSON.stringify(listed).includes('sourceAssessment'), false)
 
@@ -59,6 +60,7 @@ test('任务中心只投影节点任务，详情可读且不泄露内部路径',
   assert.equal(detail.files[0].name, '说明.txt')
   assert.equal(detail.files[0].fileId, nodeFile.fileId)
   assert.match(detail.files[0].downloadPath, new RegExp(`^/api/tasks/${node.taskId}/files/`))
+  assert.equal(detail.selfChecked, false)
   assert.equal(JSON.stringify(detail).includes('nodeDownloadUrl'), false)
   assert.equal(JSON.stringify(detail).includes('sourceAssessment'), false)
   assert.equal(JSON.stringify(detail).includes(h.temp), false)
