@@ -1,0 +1,10 @@
+ARG NODE_IMAGE=node:lts-alpine
+FROM ${NODE_IMAGE}
+WORKDIR /app
+COPY package.json /app/package.json
+COPY lib /app/lib
+COPY node/agent.mjs /app/node/agent.mjs
+RUN mkdir -p /data && chown -R node:node /data /app
+USER node
+EXPOSE 8657 8658
+CMD ["node", "/app/node/agent.mjs"]
