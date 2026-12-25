@@ -315,7 +315,7 @@ class FakeFragment extends FakeNode {
 const PAGE_IDS = [
   'login-view', 'app-view', 'login-form', 'passphrase', 'login-button', 'login-error',
   'connection-state', 'connection-text', 'global-message', 'refresh-button', 'search-input',
-  'status-filter', 'result-count', 'workspace', 'list-error', 'task-list', 'list-empty',
+  'status-filter', 'result-count', 'workspace', 'list-pane', 'list-error', 'task-list', 'list-empty',
   'list-empty-text', 'detail-pane', 'detail-placeholder', 'detail-content', 'open-composer',
   'task-composer', 'task-form', 'task-title', 'task-description', 'composer-error',
   'submit-task', 'cancel-task',
@@ -575,14 +575,101 @@ test('网页任务中心脚本：三秒轮询刷新列表时保留正在填写�
   existing = { ...existing, title: '后台已更新', updatedAt: '2026-12-24T08:00:03.000Z' }
   assert.equal(page.intervals.length, 1)
   assert.equal(page.intervals[0].delay, 3000)
+  elements.get('list-pane').scrollTop = 140
   page.intervals[0].callback()
   await settle()
   assert.equal(composer.hidden, false)
   assert.equal(title.value, '正在填写的标题')
   assert.equal(description.value, '正在填写的描述，不能被轮询清空。')
   assert.equal(findByClass(elements.get('task-list'), 'task-title').textContent, '后台已更新')
+  assert.equal(elements.get('list-pane').scrollTop, 140, '列表滚动位置不应被轮询重渲染重置')
+  const card = findByClass(elements.get('task-list'), 'task-card')
+  const cardText = textOf(card)
+  assert.equal(cardText.includes('33333333-3333-4333-8333-333333333333'), false, '卡片不应展示完整 UUID')
+  assert.ok(cardText.includes('#33333333'), '卡片应展示短任务号')
+  assert.match(cardText, /执行中/)
+  assert.ok(findByClass(card, 'task-card-time'), '卡片应保留紧凑更新时间')
 })
 
+test('网页任务中心布局：桌面双列独立滚动占满视口，窄屏回退整页滚动，任务卡片紧凑', async () => {
+  const css = await readFile(new URL('../lib/web/task-center.css', import.meta.url), 'utf8')
+  const script = await readFile(new URL('../lib/web/task-center.js', import.meta.url), 'utf8')
+  const rule = selector => {
+    const match = new RegExp('(?:^|\\n)' + selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\{([^}]*)\\}').exec(css)
+    return match ? match[1] : null
+  }
+  const shell = rule('.shell')
+  assert.ok(shell, 'shell 规则必须存在')
+  assert.match(shell, /height:100vh/)
+  assert.match(shell, /display:flex/)
+  assert.match(shell, /flex-direction:column/)
+  const appView = rule('#app-view')
+  assert.ok(appView, '#app-view 必须成为弹性容器')
+  assert.match(appView, /flex:1/)
+  assert.match(appView, /min-height:0/)
+  const workspace = rule('.workspace')
+  assert.ok(workspace, 'workspace 规则必须存在')
+  assert.match(workspace, /align-items:stretch/)
+  assert.match(workspace, /flex:1/)
+  assert.match(workspace, /min-height:280px/)
+  for (const pane of ['.list-pane', '.detail-pane']) {
+    const body = rule(pane)
+    assert.ok(body, pane + ' 规则必须存在')
+    assert.match(body, /min-height:0/)
+    assert.match(body, /overflow-y:auto/)
+    assert.match(body, /overscroll-behavior:contain/)
+  }
+  assert.equal(css.includes('position:sticky'), false, '桌面双列由独立滚动容器接管，不再依赖 sticky')
+  assert.match(css, /@media \(max-width:900px\)\{[\s\S]*?\.list-pane,\.detail-pane\{overflow:visible;overscroll-behavior:auto;padding:0\}/, '窄屏回退整页滚动')
+  const card = rule('.task-card')
+  assert.ok(card, 'task-card 规则必须存在')
+  assert.match(card, /padding:9px 12px 10px/)
+  assert.match(card, /border-radius:12px/)
+  const listRule = rule('.task-list')
+  assert.ok(listRule, 'task-list 规则必须存在')
+  assert.match(listRule, /grid-template-columns:minmax\(0,1fr\)/, '列表列不得被nowrap内容撑出横向滚动')
+  const title = rule('.task-title')
+  assert.ok(title, 'task-title 规则必须存在')
+  assert.match(title, /white-space:nowrap/)
+  assert.match(title, /text-overflow:ellipsis/)
+  assert.ok(rule('.task-id-short'), '卡片应使用短任务号样式')
+  assert.ok(rule('.task-meta'), '卡片元信息行样式必须存在')
+  assert.equal(css.includes('.task-id{'), false, '完整 UUID 长文本样式应移除')
+  assert.equal(css.includes('.task-footer'), false, '旧卡片页脚样式应移除')
+  assert.match(script, /task-id-short/)
+  assert.match(script, /task-card-time/)
+  assert.match(script, /listPane\.scrollTop = listScrollTop/)
+  assert.match(script, /detailPane\.scrollTop = detailScrollTop/)
+})
+
+test('网页任务中心脚本：选中详情后轮询更新分别保留列表与详情的滚动位置', async () => {
+  const now = '2026-12-24T08:00:00.000Z'
+  const base = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', type: 'node', typeLabel: '通用任务', title: '滚动保持', status: 'running', statusLabel: '执行中', statusGroup: 'active', statusTone: 'info', origin: 'local', sourceLabel: '网页', summary: '', createdAt: now, updatedAt: now, fileCount: 0 }
+  let existing = { ...base }
+  let detail = { ...base, mode: 'local', executionLabel: '本机执行', files: [], description: '用于撑高详情的描述。'.repeat(60), result: { summary: '摘要' } }
+  const page = await loadTaskCenter(call => {
+    const pathname = new URL(call.path, 'http://localhost').pathname
+    if (pathname === '/api/status') return jsonResponse(200, { authenticated: true })
+    if (pathname === '/api/tasks' && call.method === 'GET') return jsonResponse(200, { ok: true, tasks: [existing], total: 1, counts: { total: 1, byStatus: {} }, offset: 0, limit: 200 })
+    if (pathname === '/api/tasks/' + detail.id) return jsonResponse(200, { ok: true, task: detail })
+    return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: '未找到页面' } })
+  })
+  const { elements } = page
+  const card = elements.get('task-list').querySelectorAll('[data-task-id]')[0]
+  await fire(card, 'click')
+  await settle()
+  assert.equal(findByClass(elements.get('detail-content'), 'detail-title').textContent, '滚动保持')
+  elements.get('list-pane').scrollTop = 120
+  elements.get('detail-pane').scrollTop = 240
+  existing = { ...existing, title: '滚动保持更新', updatedAt: '2026-12-24T08:00:04.000Z' }
+  detail = { ...detail, title: '滚动保持更新', updatedAt: '2026-12-24T08:00:04.000Z' }
+  page.intervals[0].callback()
+  await settle()
+  assert.equal(findByClass(elements.get('task-list'), 'task-title').textContent, '滚动保持更新')
+  assert.equal(findByClass(elements.get('detail-content'), 'detail-title').textContent, '滚动保持更新')
+  assert.equal(elements.get('list-pane').scrollTop, 120, '轮询重渲染不应重置列表滚动位置')
+  assert.equal(elements.get('detail-pane').scrollTop, 240, '轮询重渲染不应重置详情滚动位置')
+})
 test('网页任务中心脚本：详情展示任务自检状态，旧任务缺失该字段时不渲染 undefined', async () => {
   const now = '2026-12-24T08:00:00.000Z'
   const checked = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', type: 'node', typeLabel: '通用任务', title: '已自检任务', status: 'succeeded', statusLabel: '已完成', statusGroup: 'succeeded', statusTone: 'ok', origin: 'local', sourceLabel: '网页', summary: '', createdAt: now, updatedAt: now, fileCount: 0, selfChecked: true, mode: 'local', executionLabel: '本机执行', files: [], result: { summary: '' } }
