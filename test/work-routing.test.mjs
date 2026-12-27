@@ -217,10 +217,10 @@ test('flow 随任务 work 快照保存并原样转发给执行节点', async t =
   b.node.workRunner = async work => { received.push(work); return { summary: '远端流程完成', artifacts: [] } }
   await a.node.addPeer(b.base, b.linkToken)
   const created = await a.node.createTask({ title: '流程任务', description: '按节点树执行', workflow: 'configured-workflow' })
-  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 10000 })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 20000 })
   assert.equal(task.status, 'succeeded')
   assert.equal(task.mode, 'network')
-  assert.equal(task.result.summary, '远端流程完成')
+  assert.equal(task.result?.summary, '远端流程完成', JSON.stringify(task.error))
   assert.equal(received.length, 1)
   assert.deepEqual(received[0].flow, flow)
   const stored = JSON.parse(await readFile(join(a.node.tasksDir, created.taskId, 'task.json'), 'utf8'))

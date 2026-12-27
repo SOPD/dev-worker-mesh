@@ -122,9 +122,17 @@ test('没有可用模型时不调用模型', async () => {
   assert.equal(llm.calls.length, 0)
 })
 
-test('超长任务描述在 user 载荷中截断到 16000 字符', async () => {
+test('适配推断完整保留 20000 字描述及其末尾的目标信息', async () => {
+  const description = '描'.repeat(19994) + '末尾目标标记'
+  const { assessor, llm } = createAssessor()
+  await assessor({ ...taskInput, description })
+  const user = JSON.parse(llm.calls[0].messages[0].content[0].text)
+  assert.equal(user.task.description, description)
+})
+
+test('超长任务描述在 user 载荷中截断到 20000 字符', async () => {
   const { assessor, llm } = createAssessor()
   await assessor({ ...taskInput, description: '描'.repeat(30000) })
   const user = JSON.parse(llm.calls[0].messages[0].content[0].text)
-  assert.equal(user.task.description.length, 16000)
+  assert.equal(user.task.description.length, 20000)
 })

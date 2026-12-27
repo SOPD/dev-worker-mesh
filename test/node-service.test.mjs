@@ -146,3 +146,43 @@ test('DSH 工具与 QQ 探测入口复用同一节点任务服务', async t => {
   assert.match(viaQQ.reply, /好/)
   assert.equal((await h.node.listTasks()).length, 2)
 })
+
+test('waitForTask 只在目标任务终态写入磁盘后返回', async t => {
+  const temp = await mkdtemp(join(tmpdir(), 'dsh-node-terminal-write-'))
+  const node = new NodeService({
+    rootDir: join(temp, 'node'),
+    defaultConfig: { enabled: true, host: '127.0.0.1', port: 0, acceptWorkflows: ['work'] },
+    logger: { info() {}, warn() {} },
+  })
+  await node.init()
+  t.after(async () => {
+    await node.dispose()
+    await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  })
+  node.fitAssessor = async () => { throw Object.assign(new Error('模型超时'), { code: 'FIT_ASSESSMENT_FAILED' }) }
+  let releaseWrite
+  const writeGate = new Promise(resolve => { releaseWrite = resolve })
+  let delayed = false
+  const writeTaskJson = node.writeTaskJson.bind(node)
+  node.writeTaskJson = async (file, data) => {
+    if (!delayed && file.endsWith('state.json') && data?.status === 'failed') {
+      delayed = true
+      await writeGate
+    }
+    return writeTaskJson(file, data)
+  }
+
+  const created = await node.createTask({ title: '终态写入', description: '等待终态落盘' })
+  let resolved = false
+  const waiting = node.waitForTask(created.taskId, { timeoutMs: 2000 })
+  waiting.then(() => { resolved = true }, () => { resolved = true })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(delayed, true)
+  assert.equal(resolved, false)
+
+  releaseWrite()
+  const task = await waiting
+  const stored = JSON.parse(await readFile(join(node.tasksDir, created.taskId, 'state.json'), 'utf8'))
+  assert.equal(task.status, 'failed')
+  assert.equal(stored.status, 'failed')
+})
