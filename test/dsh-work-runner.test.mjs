@@ -60,6 +60,9 @@ test('任务提示注入插件简报：本机环境、资源、工作流、匹�
     { localContext: sampleContext },
   )
   assert.match(prompt, /## dev-worker-mesh 插件简报/)
+  assert.match(prompt, /协作网络：由已关联节点互联形成的网络/)
+  assert.match(prompt, /提交结果：任务完成后的结果提交。默认且当前唯一的去向是任务源节点/)
+  assert.match(prompt, /任务结果默认提交到任务源节点/)
   assert.match(prompt, /本机适配推断：不调用工具、不探索/)
   assert.match(prompt, /工作流匹配：本机存在与任务目标匹配的已发布且当前可用的工作流/)
   assert.match(prompt, /平台 win32，架构 x64，内核 10\.0\.22631，主机名 BUILD-01，Node v22\.11\.0/)

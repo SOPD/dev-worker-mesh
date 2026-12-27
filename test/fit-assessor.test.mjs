@@ -60,6 +60,8 @@ test('适配推断是一次无工具单轮调用，system 含术语与输出约�
   assert.equal(user.task.workflow, 'work')
   assert.deepEqual(user.local, sampleLocal)
   assert.match(call.system, /本机适配推断/)
+  assert.match(call.system, /协作网络/)
+  assert.match(call.system, /提交结果/)
   assert.match(call.system, /工作流匹配/)
   assert.match(call.system, /只输出一个 JSON 对象/)
   assert.match(call.system, /不要探索/)

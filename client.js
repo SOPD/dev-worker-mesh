@@ -684,7 +684,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'bp-section-head' },
           h('div', null,
             h('h3', null, '提交新任务'),
-            h('p', { className: 'bp-section-desc' }, '只需填写任务名称和描述。节点先做本机轻量适配判断：本机适合且有匹配的已发布工作流时在本机隔离工作区执行，否则自动向已关联节点广播邀请；结果与产物回传发起节点。'),
+            h('p', { className: 'bp-section-desc' }, '只需填写任务名称和描述。节点先做本机轻量适配判断：本机适合且有匹配的已发布工作流时在本机隔离工作区执行，否则自动向已关联节点广播邀请；任务结果默认提交到发起节点该任务的任务文件夹。'),
           ),
         ),
         h(Field, { label: '任务名称' }, h(TextInput, { value: newTitle, onChange: setNewTitle, placeholder: '例如：检查风控前端 bug 或 打包 Linux 版客户端' })),
@@ -1007,7 +1007,7 @@ window.__ModuleLoader__.load({
           h('p', { className: 'bp-hint' }, '互联口令默认不显示；只有点击“显示互联口令”或“复制接入信息”时才读取。'),
           h('div', { className: 'bp-subcard', style: { marginTop: '12px' } },
             h('h4', null, '已关联节点'),
-            h('p', { className: 'bp-hint', style: { marginTop: 0, marginBottom: '8px' } }, '关联后双方保存独立凭据，重启后自动重连。任务邀请会发给这里的节点，也可经已关联节点转发；执行节点直连发起节点回传结果。'),
+      h('p', { className: 'bp-hint', style: { marginTop: 0, marginBottom: '8px' } }, '关联后双方保存独立凭据，重启后自动重连；已关联节点通过节点关联互联构成协作网络。任务邀请会发给这里的节点，也可经已关联节点转发；任务结果默认提交到发起节点该任务的任务文件夹。'),
             peers.length === 0
               ? h('p', { className: 'bp-hint', style: { margin: 0 } }, '还没有关联节点。')
               : peers.map(peer => h('div', { key: peer.nodeId, className: 'bp-subcard' },
