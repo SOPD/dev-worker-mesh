@@ -11,7 +11,7 @@ lib/node-service.mjs     节点任务核心：任务目录、固定广播/路由
 lib/dsh-work-runner.mjs  DSH Agent 通用执行器：standard preset、插件简报注入、任务工作区、时间/取消控制、交付物收集与摘要脱敏
 lib/dsh-fit-assessor.mjs 单轮无工具的轻量本机适配推断适配器（DSH LLM stream）
 lib/mesh-briefing.mjs    协作网络术语与 worker 插件简报格式化（单一代码源）
-lib/dwm-workspace.mjs    DWMWorkspace 工作区：幂等创建与任务会话归组
+lib/dwm-workspace.mjs    DWMWorkspace 工作区：就绪后幂等创建、复用与任务会话归组
 lib/node-configuration.mjs 节点配置、资源、授权与工作流生命周期
 lib/node-http.mjs        单端口人工/节点 HTTP 路由、任务文件响应
 lib/node-tools.mjs       DSH 节点任务工具定义（提交只需标题与描述）

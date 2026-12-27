@@ -1,6 +1,6 @@
 # 交接说明 · 工作流匹配与本机轻量适配推断
 
-本轮主体实现已完成，自动化测试最后一次完整运行结果：`npm test` → 198 tests / 198 pass / 0 fail（约 15.6 秒）。
+本轮主体实现已完成，自动化测试最后一次完整运行结果：`npm test` → 200 tests / 200 pass / 0 fail。
 
 ## 已完成
 
@@ -12,6 +12,7 @@
 - 任务写入时序：`waitForTask` 对已到终态但仍有在途写入的任务等待写入链完成；`saveTask` 按 taskId 串行；`dispose()` 等待在途任务与 seenOffers 写入，避免清理竞争。`test/node-network.test.mjs` 清理改为先关闭服务、等待 dispose、再带重试删临时目录。
 - 终态写入竞态：`waitForTask` 在读取写入链与读取任务状态之间循环重检最新写入链，避免终态刚更新时返回后仍有 `state.json` 在写；新增延迟写入回归测试，`work-routing` 重复运行不再出现清理 `ENOTEMPTY`。
 - 超长任务描述：适配推断 user 载荷的描述上限提高到 20000 字，与 worker 提示和任务受理上限一致；新增末尾目标信息保留与超限截断测试。
+- DWMWorkspace 归组：不再在 `workspaceRegistry` 尚未 ACTIVE 时提前 `create`，改由严格读取与 `ctx.inject(['workspaceRegistry'], ...)` 在服务就绪后查找/创建；复用同目录已有工作区，并经 registry API 清理其余会话为空的 `DWMWorkspace` 重复项。新增未就绪不创建、就绪后补归组与重复项清理回归测试。
 - 文档同步：`README.md`、`docs/DETAIL.md`、`specs/dev-worker-mesh/SPEC.md`、`AGENTS.md`（目录地图与概述）、`lib/node-tools.mjs` 描述、`locale/zh.json`、`locale/en.json`、`package.json` 描述。
 - 验收测试：`test/fit-assessor.test.mjs` 新增；`test/work-routing.test.mjs` 新增源/候选适配 local、forward、error、多跳与标志传播用例；`test/node-network.test.mjs` 重写 20 例；新增任务中心三态读模型、网页/面板渲染测试。
 
@@ -23,7 +24,7 @@
 
 ## 已有验证与边界
 
-- 最终 `npm test`：198/198 通过；路由/节点/适配/简报/界面测试均在套件内。
+- 最终 `npm test`：200/200 通过；路由/节点/适配/简报/界面测试均在套件内。
 - `testbed/podman` 仅做了静态 `node --check` 与旧字段 grep，未运行 Podman。
 - 本轮没有修改真实节点运行数据；运行数据不在仓库中。
 - 轻量推断是提示词约束而非硬机制：`workflowMatched` 只记录/展示，源码没有基于该布尔值拦截执行；若后续要强制，需要另行设计硬门禁与失败语义。

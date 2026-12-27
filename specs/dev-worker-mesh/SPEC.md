@@ -146,7 +146,7 @@ offered -> granted -> result_received -> done | failed
 
 ### 任务会话归组（DWMWorkspace）
 
-插件启用后自动在 DSH 数据目录的 `dsh-dev-worker-mesh/workspace` 建立标题为 `DWMWorkspace` 的工作区，并把插件创建的 mesh 节点任务会话归组到该工作区。归组只影响侧栏分组，实际 cwd 仍为每任务隔离目录 `tasks/<uuid>/workspace`；不设置全局默认工作区，不修改既有工作区与 QQBOT 配置，不手改 workspace.json，一律经 workspaceRegistry API。workspaceRegistry 未注入或任一步失败时优雅降级、只记录 warn，归组失败绝不阻断任务或插件加载。
+插件启用后等待 `workspaceRegistry` 服务就绪，再在 DSH 数据目录的 `dsh-dev-worker-mesh/workspace` 查找或创建标题为 `DWMWorkspace` 的工作区，并把插件创建的 mesh 节点任务会话归组到该工作区。通过 `workspaceRegistry.findByMainDirectory` 复用已有同目录工作区，不依赖初始化未完成时 `create` 的按目录去重；若该目录下存在多个历史遗留的 `DWMWorkspace`，保留已归组会话的（没有则保留首个），经 `workspaceRegistry.delete` 清理其余会话为空的重复项，保留仍有会话的项与无关工作区。归组只影响侧栏分组，实际 cwd 仍为每任务隔离目录 `tasks/<uuid>/workspace`；不设置全局默认工作区，不修改既有工作区与 QQBOT 配置，不手改 workspace.json，一律经 workspaceRegistry API。workspaceRegistry 未注入或任一步失败时优雅降级、只记录 warn，归组失败绝不阻断任务或插件加载。
 
 ### 当前明确不做
 
@@ -316,14 +316,14 @@ offered -> granted -> result_received -> done | failed
 
 **可验收结果**：
 
-- 全新安装首次启用即创建；重复启动幂等，不重复新建、不改名；主目录从 DSH 数据目录推导，不硬编码用户路径；
+- 全新安装首次启用即创建；registry 未就绪时不提前创建，由 `ctx.inject(['workspaceRegistry'], ...)` 在服务 ACTIVE 后补建；重复启动幂等，不重复新建、不改名；同目录已有多个 `DWMWorkspace` 时复用并只清理空的重复项；主目录从 DSH 数据目录推导，不硬编码用户路径；
 - 任务会话在 `agents.create` 成功后、驱动任务 prompt 前归组；
 - 任务执行 cwd 仍为每任务隔离目录；preset 不变；不设置全局默认工作区；不修改既有工作区与 QQBOT 配置；
 - registry 未注入或 ensure/attach 失败时只 warn，不阻断任务与插件加载；并发初始化共享同一次创建；同一会话不重复 attach；attach 有超时保护。
 
 **场景故事与测试**：
 
-- 幂等创建、会话归组时序、隔离与非干扰、降级与超时保护 → `test/dwm-workspace.test.mjs`
+- 就绪后幂等创建、历史重复项清理、会话归组时序、隔离与非干扰、降级与超时保护 → `test/dwm-workspace.test.mjs`
 
 ### 9. 品牌图标统一
 

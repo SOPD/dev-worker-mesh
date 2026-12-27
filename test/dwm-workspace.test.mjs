@@ -14,6 +14,17 @@ function createFakeRegistry({ createError, attachError, hangAttach, log } = {}) 
   const registry = {
     calls: [],
     workspaces: [],
+    async findByMainDirectory(p) {
+      registry.calls.push(['findByMainDirectory', p])
+      return registry.workspaces.filter(workspace => workspace.mainDirectory === p)
+    },
+    async delete(id) {
+      registry.calls.push(['delete', id])
+      const index = registry.workspaces.findIndex(workspace => workspace.id === id)
+      if (index === -1) return false
+      registry.workspaces.splice(index, 1)
+      return true
+    },
     async create(p, title) {
       registry.calls.push(['create', p, title])
       if (createError) throw createError
@@ -126,7 +137,79 @@ test('重复 ensure 幂等：已有同目录工作区原样返回，不改名、
   assert.equal(second, first)
   assert.equal(registry.workspaces.length, 1)
   assert.equal(registry.workspaces[0].title, DWM_WORKSPACE_TITLE)
-  assert.deepEqual(registry.calls.map(call => call[0]), ['create', 'create'])
+  assert.equal(registry.calls.filter(call => call[0] === 'create').length, 1)
+}))
+
+test('回归：registry 尚未 ACTIVE 时不提前创建；就绪回调后只创建一次并补归组早到会话', () => withTempDir(async dir => {
+  const dshHome = join(dir, '.dsh')
+  const registry = createFakeRegistry()
+  let active = false
+  let injectCallback
+  let prematureCalls = 0
+  const premature = {
+    async create() {
+      prematureCalls += 1
+      throw new Error('registry 未就绪时不应被调用')
+    },
+  }
+  const ctx = {
+    get(name, strict) {
+      if (name !== 'workspaceRegistry') return undefined
+      if (strict === false) return premature
+      return active ? registry : undefined
+    },
+    inject(deps, callback) {
+      assert.deepEqual(deps, ['workspaceRegistry'])
+      injectCallback = callback
+      return {}
+    },
+  }
+  const warnings = []
+  const manager = createDwmWorkspaceManager(ctx, { dshHome, logger: createLogger(warnings) })
+  assert.equal(await manager.ensure(), undefined)
+  await manager.attach('session-early')
+  assert.equal(prematureCalls, 0)
+  assert.equal(registry.calls.length, 0)
+  assert.deepEqual(warnings, [])
+  active = true
+  injectCallback()
+  for (let attempt = 0; attempt < 100 && !registry.calls.some(call => call[0] === 'attach'); attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  await manager.ensure()
+  assert.equal(registry.calls.filter(call => call[0] === 'create').length, 1)
+  assert.equal(registry.workspaces.length, 1)
+  assert.deepEqual(registry.calls.filter(call => call[0] === 'attach'), [['attach', 'session-early']])
+  assert.deepEqual(warnings, [])
+}))
+
+test('已有同目录 DWMWorkspace 时复用，清理其余空重复项并保留非空项与无关工作区', () => withTempDir(async dir => {
+  const dshHome = join(dir, '.dsh')
+  const targetDir = dwmWorkspaceDir(dshHome)
+  const registry = createFakeRegistry()
+  const other = {
+    id: 'ws-other', title: '其他工作区', mainDirectory: targetDir, sessionIds: ['session-other'],
+    async attachSession() {},
+  }
+  const emptyNewest = {
+    id: 'ws-empty-newest', title: DWM_WORKSPACE_TITLE, mainDirectory: targetDir, sessionIds: [],
+    async attachSession() {},
+  }
+  const used = {
+    id: 'ws-used', title: DWM_WORKSPACE_TITLE, mainDirectory: targetDir, sessionIds: ['session-used'],
+    async attachSession() {},
+  }
+  const emptyOlder = {
+    id: 'ws-empty-older', title: DWM_WORKSPACE_TITLE, mainDirectory: targetDir, sessionIds: [],
+    async attachSession() {},
+  }
+  registry.workspaces.push(other, emptyNewest, used, emptyOlder)
+  const manager = createDwmWorkspaceManager(createCtx(registry), { dshHome, logger: createLogger() })
+  const workspace = await manager.ensure()
+  assert.equal(workspace.id, 'ws-used')
+  assert.deepEqual(registry.workspaces.map(entry => entry.id), ['ws-other', 'ws-used'])
+  assert.equal(registry.calls.filter(call => call[0] === 'create').length, 0)
+  assert.deepEqual(registry.calls.filter(call => call[0] === 'delete').map(call => call[1]), ['ws-empty-newest', 'ws-empty-older'])
 }))
 
 test('并发 ensure 共享同一次创建，不产生重复工作区', () => withTempDir(async dir => {
