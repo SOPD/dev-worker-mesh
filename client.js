@@ -256,6 +256,13 @@ window.__ModuleLoader__.load({
       .bp-resource-toggle-name{font-weight:600;font-size:13px;overflow-wrap:anywhere;}
       .bp-resource-toggle-caret{display:inline-block;width:14px;color:var(--dsw-alias-label-secondary);font-size:11px;}
       .bp-resource-body{padding:12px;border-top:1px solid var(--dsw-alias-border-l1);}
+      .bp-peer-discovery{margin-top:8px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);min-width:0;}
+      .bp-peer-workflows{display:flex;flex-direction:column;gap:4px;margin-top:4px;}
+      .bp-peer-workflow{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0;}
+      .bp-peer-workflow-name{font-size:12px;font-weight:600;overflow-wrap:anywhere;}
+      .bp-block-list{display:flex;flex-direction:column;gap:6px;margin-top:10px;}
+      .bp-block-item{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);}
+      .bp-block-value{flex:1 1 160px;min-width:0;overflow-wrap:anywhere;}
       .bp-dialog-backdrop{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:20px;}
       .bp-dialog-backdrop::before{content:'';position:absolute;inset:0;background:var(--dsw-alias-bg-overlay);opacity:.55;}
       .bp-dialog{position:relative;width:min(520px,100%);max-height:min(82vh,640px);overflow:auto;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:14px;padding:20px;box-shadow:0 16px 48px rgba(0,0,0,.28);}
@@ -465,6 +472,10 @@ window.__ModuleLoader__.load({
       ['owner', '本机'],
       ['explicit', '仅工作流指定'],
       ['nodes', '节点指定'],
+    ]
+    const BLOCK_KIND_OPTIONS = [
+      ['nodeId', '节点 ID'],
+      ['ip', 'IP 地址'],
     ]
     const workflowAccessScopeLabel = scope => (WORKFLOW_ACCESS_SCOPE_OPTIONS.find(([value]) => value === scope) || [null, '本机'])[1]
     const UUID_LIST_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -888,15 +899,20 @@ window.__ModuleLoader__.load({
       const [peers, setPeers] = useState([])
       const [peerDraft, setPeerDraft] = useState({ baseUrl: '', linkToken: '' })
       const [peerBusy, setPeerBusy] = useState(false)
+      const [discoverBusyNodeId, setDiscoverBusyNodeId] = useState('')
+      const [blocks, setBlocks] = useState([])
+      const [blockDraft, setBlockDraft] = useState({ kind: 'nodeId', value: '' })
+      const [blockBusy, setBlockBusy] = useState(false)
       const [linkToken, setLinkToken] = useState('')
       const [section, setSection] = useState('overview')
       const [expandedResources, setExpandedResources] = useState({})
       const { confirm, dialog } = useConfirmDialog()
       const load = useCallback(async () => {
         try {
-          const [next, peerResult] = await Promise.all([rpc('nodeConfiguration.get'), rpc('nodePeers.list')])
+          const [next, peerResult, blockResult] = await Promise.all([rpc('nodeConfiguration.get'), rpc('nodePeers.list'), rpc('nodeBlocks.list')])
           setView(next); setDraft(clone(next.desired))
           setPeers(Array.isArray(peerResult?.peers) ? peerResult.peers : [])
+          setBlocks(Array.isArray(blockResult?.blocks) ? blockResult.blocks : [])
         } catch (error) { setError(error.message) }
       }, [])
       useEffect(() => { load() }, [])
@@ -1018,6 +1034,16 @@ window.__ModuleLoader__.load({
           else setError('节点连接失败：' + (result.peer?.lastError || '无法访问'))
         } catch (error) { setError(error.message) } finally { setPeerBusy(false) }
       }
+      const refreshPeerDiscovery = async peer => {
+        if (peerBusy || discoverBusyNodeId) return
+        setError(''); setDiscoverBusyNodeId(peer.nodeId)
+        try {
+          const result = await rpc('nodePeers.discover', { nodeId: peer.nodeId })
+          if (result?.peer) setPeers(current => current.map(item => item.nodeId === peer.nodeId ? { ...item, ...result.peer } : item))
+          notify('已刷新节点信息与工作流。')
+        } catch (error) { setError('刷新节点信息失败：' + error.message) }
+        finally { setDiscoverBusyNodeId('') }
+      }
       const removePeer = async peer => {
         if (peerBusy) return
         const confirmed = await confirm({
@@ -1030,6 +1056,36 @@ window.__ModuleLoader__.load({
         setError(''); setPeerBusy(true)
         try { await rpc('nodePeers.remove', { nodeId: peer.nodeId }); await load(); notify('节点关联已移除。') }
         catch (error) { setError(error.message) } finally { setPeerBusy(false) }
+      }
+      const addBlock = async () => {
+        if (blockBusy) return
+        const value = blockDraft.value.trim()
+        if (!value) return
+        setError(''); setBlockBusy(true)
+        try {
+          const result = await rpc('nodeBlocks.add', { kind: blockDraft.kind, value })
+          setBlocks(Array.isArray(result?.blocks) ? result.blocks : [])
+          setBlockDraft(current => ({ ...current, value: '' }))
+          notify('已添加屏蔽。')
+        } catch (error) { setError('添加屏蔽失败：' + error.message) }
+        finally { setBlockBusy(false) }
+      }
+      const removeBlock = async block => {
+        if (blockBusy) return
+        const confirmed = await confirm({
+          title: '移除入站屏蔽',
+          message: '移除该屏蔽？对应来源将恢复访问本节点。',
+          confirmLabel: '移除屏蔽',
+          tone: 'danger',
+        })
+        if (!confirmed) return
+        setError(''); setBlockBusy(true)
+        try {
+          const result = await rpc('nodeBlocks.remove', { kind: block.kind, value: block.value })
+          setBlocks(Array.isArray(result?.blocks) ? result.blocks : [])
+          notify('已移除屏蔽。')
+        } catch (error) { setError('移除屏蔽失败：' + error.message) }
+        finally { setBlockBusy(false) }
       }
       const addResource = () => {
         const id = 'resource-' + Date.now().toString(36)
@@ -1153,7 +1209,27 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'bp-hint' }, (peer.source === 'manual' ? '手工关联' : '任务关联') + ' · 最近连接 ' + fmtTime(peer.lastConnectedAt) + ' · 最近尝试 ' + fmtTime(peer.lastAttemptAt)),
                   peer.lastError ? h('div', { className: 'bp-hint' }, '最近失败：' + peer.lastError) : null,
                   peer.credentialConfigured === false ? h('div', { className: 'bp-hint' }, '缺少本地关联凭据，请重新添加。') : null,
+                  peer.discovery
+                    ? h('div', { className: 'bp-peer-discovery' },
+                        h('div', { className: 'bp-row bp-row-between' },
+                          h('strong', { style: { overflowWrap: 'anywhere' } }, peer.discovery.name || peer.nodeId),
+                          h('span', { className: 'bp-hint' }, '协议版本 ' + (peer.discovery.protocolVersion ?? '—')),
+                        ),
+                        peer.discovery.description ? h('div', { className: 'bp-hint', style: { overflowWrap: 'anywhere' } }, peer.discovery.description) : null,
+                        h('div', { className: 'bp-hint' }, '信息更新 ' + fmtTime(peer.discovery.fetchedAt || peer.discovery.generatedAt)),
+                        h('div', { className: 'bp-hint', style: { marginTop: '6px' } }, '支持的工作流'),
+                        (peer.discovery.workflows || []).length === 0
+                          ? h('p', { className: 'bp-hint', style: { margin: '2px 0 0' } }, '该节点没有对当前节点开放的已发布工作流')
+                          : h('div', { className: 'bp-peer-workflows' },
+                              (peer.discovery.workflows || []).map((item, index) => h('div', { key: 'workflow-' + index, className: 'bp-peer-workflow', title: item.description || undefined },
+                                h('span', { className: 'bp-peer-workflow-name' }, item.name || '未命名工作流'),
+                                h('span', { className: 'bp-hint' }, '修订 ' + item.revision + ' · ' + (item.selfChecked ? '已自检' : '未自检')),
+                              ))),
+                      )
+                    : h('p', { className: 'bp-hint', style: { margin: '8px 0 0' } }, '尚未交换发现信息。'),
+                  peer.discoveryError ? h('div', { className: 'bp-banner warn', style: { margin: '8px 0 0' } }, '发现信息获取失败：' + peer.discoveryError) : null,
                   h('div', { className: 'bp-row', style: { marginTop: '8px' } },
+                    h('button', { type: 'button', className: 'bp-btn sm', disabled: peerBusy || discoverBusyNodeId === peer.nodeId, onClick: () => refreshPeerDiscovery(peer) }, discoverBusyNodeId === peer.nodeId ? '正在获取…' : peer.discovery ? '刷新信息' : '获取信息'),
                     h('button', { type: 'button', className: 'bp-btn sm', disabled: peerBusy, onClick: () => testPeer(peer) }, '测试连接'),
                     h('button', { type: 'button', className: 'bp-btn sm danger', disabled: peerBusy, onClick: () => removePeer(peer) }, '移除'),
                   ),
@@ -1166,6 +1242,26 @@ window.__ModuleLoader__.load({
             h('div', { className: 'bp-row', style: { marginTop: '10px' } },
               h('button', { type: 'button', className: 'bp-btn primary', disabled: peerBusy || !peerDraft.baseUrl.trim() || !peerDraft.linkToken.trim(), onClick: addPeer }, peerBusy ? '正在连接…' : '发起关联'),
             ),
+          ),
+          h('div', { className: 'bp-subcard', style: { marginTop: '10px' } },
+            h('h4', null, '屏蔽节点'),
+            h('p', { className: 'bp-hint', style: { margin: '0 0 6px' } }, '按节点 ID 或 IP 地址拒绝入站节点协议请求；不删除已有关联，不拦截人工页面。'),
+            h('p', { className: 'bp-hint', style: { margin: 0 } }, 'IP 仅匹配直连来源地址，不读取代理头，不支持网段与域名。'),
+            h(Field, { label: '方式' }, h(OptionTabs, { value: blockDraft.kind, options: BLOCK_KIND_OPTIONS, onChange: value => setBlockDraft(current => ({ ...current, kind: value })), ariaLabel: '屏蔽方式' })),
+            h(Field, { label: '屏蔽值' }, h(TextInput, { value: blockDraft.value, placeholder: blockDraft.kind === 'nodeId' ? '输入节点 UUID' : '输入 IP 地址，例如 192.168.1.20', onChange: value => setBlockDraft(current => ({ ...current, value })) })),
+            h('div', { className: 'bp-row', style: { marginTop: '10px' } },
+              h('button', { type: 'button', className: 'bp-btn primary', disabled: blockBusy || !blockDraft.value.trim(), onClick: addBlock }, blockBusy ? '正在添加…' : '添加屏蔽'),
+            ),
+            blocks.length === 0
+              ? h('p', { className: 'bp-hint', style: { margin: '10px 0 0' } }, '尚未屏蔽任何节点。')
+              : h('div', { className: 'bp-block-list' },
+                  blocks.map(block => h('div', { key: block.kind + ':' + block.value, className: 'bp-block-item' },
+                    h(Badge, { tone: 'info' }, block.kind === 'nodeId' ? '节点 ID' : 'IP 地址'),
+                    h('span', { className: 'bp-mono bp-block-value' }, block.value),
+                    block.createdAt ? h('span', { className: 'bp-hint' }, fmtTime(block.createdAt)) : null,
+                    h('button', { type: 'button', className: 'bp-btn sm danger', disabled: blockBusy, onClick: () => removeBlock(block) }, '移除屏蔽'),
+                  )),
+                ),
           ),
         ),
         h(SectionCard, { title: '基本信息与监听' },

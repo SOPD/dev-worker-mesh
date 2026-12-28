@@ -128,7 +128,7 @@ test('多跳探针直连回源，动态节点持久化并可重连', async t => 
   assert.equal(forwarded.length, 1)
   const wrapper = JSON.parse(forwarded[0].body)
   assert.deepEqual(wrapper.routeHistory, [a.node.nodeId, b.node.nodeId])
-  assert.equal(wrapper.offer.protocolVersion, 3)
+  assert.equal(wrapper.offer.protocolVersion, 4)
   assert.equal((await b.node.listTasks()).length, 0)
   assert.equal(b.node.getTask(created.taskId), null)
   const restarted = new NodeService({ rootDir: b.node.rootDir, secretStore: b.secrets, logger: { info() {}, warn() {} } })
@@ -234,11 +234,11 @@ test('已过期邀请被节点直接丢弃且不继续转发', async t => {
     body: JSON.stringify({
       routeHistory: [a.node.nodeId],
       offer: {
-        protocolVersion: 3,
+        protocolVersion: 4,
         offerId: randomUUID(),
         taskId: randomUUID(),
         attemptId: randomUUID(),
-        source: { nodeId: a.node.nodeId, baseUrl: a.base, protocolVersion: 3 },
+        source: { nodeId: a.node.nodeId, baseUrl: a.base, protocolVersion: 4 },
         title: '过期任务', description: '不应执行', workflow: 'probe', probeReply: '不应返回',
         sourceAssessment: { summary: 'test' }, files: [],
         createdAt: new Date(Date.now() - 5000).toISOString(),
@@ -262,16 +262,16 @@ test('路由历史校验与邀请去重的直接检查', async t => {
     const response = await fetch(b.base + '/api/node/v1/offers', { method: 'POST', headers: { 'content-type': 'application/json', ...authorized(peerCredential) }, body: JSON.stringify(wrapper) })
     return { status: response.status, body: await response.json() }
   }
-  const inHistory = await postOffer({ routeHistory: [b.node.nodeId, a.node.nodeId], offer: { protocolVersion: 3, offerId: randomUUID(), taskId: randomUUID(), attemptId: randomUUID(), expiresAt: new Date(Date.now() + 60000).toISOString() } })
+  const inHistory = await postOffer({ routeHistory: [b.node.nodeId, a.node.nodeId], offer: { protocolVersion: 4, offerId: randomUUID(), taskId: randomUUID(), attemptId: randomUUID(), expiresAt: new Date(Date.now() + 60000).toISOString() } })
   assert.equal(inHistory.status, 200)
   assert.equal(inHistory.body.reason, 'IN_ROUTE_HISTORY')
-  const emptyHistory = await postOffer({ routeHistory: [], offer: { protocolVersion: 3, offerId: randomUUID(), taskId: randomUUID(), attemptId: randomUUID(), expiresAt: new Date(Date.now() + 60000).toISOString() } })
+  const emptyHistory = await postOffer({ routeHistory: [], offer: { protocolVersion: 4, offerId: randomUUID(), taskId: randomUUID(), attemptId: randomUUID(), expiresAt: new Date(Date.now() + 60000).toISOString() } })
   assert.equal(emptyHistory.status, 400)
   assert.equal(emptyHistory.body.error.code, 'OFFER_ROUTE_INVALID')
-  const mismatched = await postOffer({ routeHistory: [randomUUID()], offer: { protocolVersion: 3, offerId: randomUUID(), taskId: randomUUID(), attemptId: randomUUID(), expiresAt: new Date(Date.now() + 60000).toISOString() } })
+  const mismatched = await postOffer({ routeHistory: [randomUUID()], offer: { protocolVersion: 4, offerId: randomUUID(), taskId: randomUUID(), attemptId: randomUUID(), expiresAt: new Date(Date.now() + 60000).toISOString() } })
   assert.equal(mismatched.status, 400)
   assert.equal(mismatched.body.error.code, 'OFFER_ROUTE_INVALID')
-  const duplicateOffer = { routeHistory: [a.node.nodeId], offer: { protocolVersion: 3, offerId: randomUUID(), taskId: randomUUID(), attemptId: randomUUID(), source: { nodeId: a.node.nodeId, baseUrl: a.base, protocolVersion: 3 }, title: '重复', description: '去重', workflow: 'probe', probeReply: '好', sourceAssessment: { summary: 'test' }, files: [], createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString(), offerToken: randomBytes(32).toString('base64url') } }
+  const duplicateOffer = { routeHistory: [a.node.nodeId], offer: { protocolVersion: 4, offerId: randomUUID(), taskId: randomUUID(), attemptId: randomUUID(), source: { nodeId: a.node.nodeId, baseUrl: a.base, protocolVersion: 4 }, title: '重复', description: '去重', workflow: 'probe', probeReply: '好', sourceAssessment: { summary: 'test' }, files: [], createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString(), offerToken: randomBytes(32).toString('base64url') } }
   const first = await postOffer(duplicateOffer)
   assert.equal(first.status, 200)
   assert.equal(first.body.accepted, false)
@@ -294,7 +294,7 @@ test('节点协议拒绝未关联请求，已关联节点的身份和邀请凭�
   assert.equal(identity.status, 200)
   const identityBody = await identity.json()
   assert.equal(identityBody.nodeId, b.node.nodeId)
-  assert.equal(identityBody.protocolVersion, 3)
+  assert.equal(identityBody.protocolVersion, 4)
   const peersView = await a.node.peersView()
   assert.equal(peersView.find(peer => peer.nodeId === b.node.nodeId)?.credentialConfigured, true)
 })

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "dsh-dev-worker-mesh",
-    "description": "Multi-node task dispatch: a task needs only a title and description, with an optional target node or exact workflow name. Without a target, local execution comes first by work mode, and a task invitation is broadcast to linked nodes only when the local node cannot execute. Scheduling guidance only changes worker prompts, not access permissions; once execution starts, failures terminate and report without rerouting or retrying. Task results are delivered by default to the task's folder on the source node.",
+    "description": "Multi-node task dispatch: a task needs only a title and description, with an optional target node or exact workflow name. Without a target, local execution comes first by work mode, and a task invitation is broadcast to linked nodes only when the local node cannot execute. Scheduling guidance only changes worker prompts, not access permissions; once execution starts, failures terminate and report without rerouting or retrying. Task results are delivered by default to the task's folder on the source node. Linked nodes exchange basic node information and the published-workflow summaries visible to the current caller after linking, and inbound node-protocol requests can be blocked by exact IP or node ID.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -20,6 +20,7 @@
   node.json
   peers/
   seen-offers.json
+  blocks.json
   tasks/<taskUUID>/
     task.json
     state.json
@@ -56,12 +57,14 @@
 - **提交结果**：任务完成后的结果提交。默认且当前唯一的去向是任务源节点：结果摘要与结果文件直接写入源节点该任务的任务文件夹（`output/`），不经过中间节点，也不需要选择接收节点。
 - **本机适配推断**：不调用工具、不做探索，只依据任务与本机生效环境、资源、已发布可用工作流判断 `local`（本机执行）或 `forward`（广播邀请）；适用于 `resource` 工作模式与候选接取判断，指定名称且本机唯一可用时不经过推断。
 - **工作流匹配**：本机存在与任务目标匹配的已发布可用工作流；`workflowMatched` 作为提示与展示标志记录，本机执行还是广播由工作模式、任务目标与工作流名称等规则决定。
-- **任务定向**：任务可携带的可选 `targetNodeId`（目标节点 ID，UUID）与 `workflowName`（已发布工作流的精确名称）；任务没有跨节点的工作流编号，也没有远端工作流目录。
+- **任务定向**：任务可携带的可选 `targetNodeId`（目标节点 ID，UUID）与 `workflowName`（已发布工作流的精确名称）；任务没有跨节点的工作流编号，没有全局能力目录或除直连发现外的自动目录，任务绑定仍只用工作流精确名称。
 - **工作流绑定**：任务在某节点执行时记录该节点本地已发布工作流的 ID、名称与修订（`selectedWorkflow`）；任务本身只保存要求名称。节点内未归档的已发布工作流名称唯一，不同节点可以同名。
 - **工作模式（workMode）**：节点对未指定名称任务的处理方式：`resource`（按资源适配推断，默认）、`workflow-auto`（只能从获准且匹配的工作流中选择并绑定）、`workflow-strict`（不本机执行无名称任务）。
 - **工作流调用范围（access）**：哪些源节点可以调用某工作流：`public` / `owner` / `explicit` / `nodes`；调用方是任务的源节点；默认 `owner`；范围随发布修订生效。
 - **调度许可（schedulingGuidance）**：写在节点生效配置、作用于该节点所有任务的 worker 提示档位：`declared`（仅声明）/ `inferred`（自动推断，默认）/ `global`（全局）；只改变 worker 提示，不改变访问权限。
 - **允许转发 / 允许执行（allowForward / allowExecute）**：节点策略开关，默认都开启；allowForward 只限制把别人的邀请转发给本节点关联节点，allowExecute 限制本节点的一切本地工作（包括源节点自己的本机执行）；发起自己的任务不受两者限制。
+- **直连节点发现（peer discovery）**：关联成功后双方交换节点基本信息（nodeId、名称、描述、baseUrl、协议版本）与对当前调用方可见的已发布工作流摘要（name、description、revision、selfChecked），缓存在对端的发现信息（`peer.discovery`）中，可在面板节点互联区查看并刷新；没有全局能力目录、跨节点工作流 ID 或除直连关联外的自动发现，任务仍按工作流名称绑定。
+- **入站屏蔽（blocks）**：节点按精确 IP 或节点 ID 拦截入站节点协议请求，持久化在 `blocks.json`；只拦截 `/api/node/v1/*`，不删除已有节点关联或凭据，不影响人工页面，也不阻止本机主动访问对方。
 
 ### 单端口 HTTP 服务与访问策略
 
@@ -70,7 +73,7 @@
 - 任务中心页面：`/`、`/tasks`、`/tasks/:taskId`（任务号是 UUID）；
 - 任务读接口：`GET /api/tasks`、`GET /api/tasks/:taskId`、`GET /api/tasks/:taskId/files/:key`；
 - 人工节点任务接口：`/api/node-tasks`、`/api/node-tasks/:taskId`、文件上传；
-- 节点协议：`/api/node/v1/identity`、`/peers/join`、`/offers`、`/accept`、`/result`、任务文件和产物接口。
+- 节点协议：`/api/node/v1/identity`、`/api/node/v1/discovery`、`/peers/join`、`/offers`、`/accept`、`/result`、任务文件和产物接口。
 
 `TaskCenter` 是节点任务的统一只读投影：归一类型、状态组、入口、时间、摘要、错误、结果、文件清单与 `selfChecked`；网页端与 DSH 面板使用同一读契约。前端只接收投影后的字段，不接收工作区绝对路径、任务内部上传地址、原始入口载荷或凭据；列表与详情分离，详情按需读取，文件由受信清单定位后流式返回。
 
@@ -78,6 +81,7 @@
 
 - 客户端访问口令统一且可选：设置口令后，人工页面、统一任务 API、详情和文件下载需要登录；未设置口令时公开访问。
 - 节点协议与统一人工接口的访问控制分离：节点协议使用节点互联口令、节点关联凭据和任务临时凭据，不提供传输加密，按可信局域网或 VPN 处理；人工网页访问口令不能访问节点协议。
+- 入站屏蔽只作用于节点协议路由 `/api/node/v1/*`（命中返回 403 `NODE_BLOCKED`），人工页面与 `/api/node-tasks` 不受影响；见“直连节点发现与入站屏蔽”。
 
 ### 任务类型与执行路由
 
@@ -85,7 +89,7 @@
 - **插件简报与工作流匹配标志**：worker 单轮任务和 flow 节点提示都注入同一份插件简报，含统一术语、worker 角色、执行节点本机环境/资源/已发布可用工作流摘要（按调用方过滤，排除 explicit-only）、任务的匹配提示、调度许可段落（`declared`/`inferred` 注入，`global` 不追加），以及不探索、不先调用工具、未匹配时首行 `CANNOT_COMPLETE: 原因` 立即停止、不自行转发广播、不泄露凭据的规则。本机环境摘要由执行节点自己的 `NodeConfiguration.localCapabilityContext()` 从 applied 配置生成，不含凭据、凭据引用、口令或网络地址，不写入任务快照、不随 offer 转发。调度许可在任务开始时取自执行节点 applied 配置并固定一次，单轮与全部 flow 节点提示使用同一档位，`declared` 档以指令约束子代理同样遵守；它只是 worker 提示，不改变文件、网络、工具或 session 权限，不参与授权或隔离，不构成技术保证。
 - **本机优先、工作模式与固定广播**：无目标任务按以下顺序判断。有 `workflowName` 时按保存后的名称精确匹配本机已发布工作流，本机唯一可用且允许执行（执行许可、就绪、执行器可用、工作流引用资源完整、调用范围允许）时绑定本机工作流直接执行，不做适配推断、不广播；名称不存在或不唯一时不猜测，转由网络处理。无名称时按工作模式：`resource` 先注入并调用一次轻量适配推断（输入任务标题/描述与本机能力摘要，工作流按调用方过滤并排除 explicit-only），只有推断 `local` 才启动本机 worker，`forward` 才按固定目标规则广播邀请；`workflow-auto` 只能从调用源节点获准、排除 explicit-only 且经推断匹配的工作流中选择并绑定，匹配不到或无候选时广播，不回退通用 work；`workflow-strict` 的源节点不本机执行无名称任务，目标为本机时直接失败，否则广播。执行许可关闭或未就绪时广播（源节点发起自己的任务不受限制），目标为本机时失败。推断错误、超时或输出非法时源任务以 `FIT_ASSESSMENT_FAILED` 失败，不广播。收到 work offer 的节点同样先按本机策略与工作模式判断：能接才直连源节点接受，不能接才按允许转发继续转发；两者都不允许时向源节点发送诊断性拒绝，不写任务状态。任务记录 `workflowMatched`（local 或绑定工作流的任务为 true，forward 暂为 false）、`matchedWorkflowId/matchedWorkflowName`；候选接受时回传自己本机的推断标志，源任务在授予后采用获授候选的结果，远端任务副本只使用候选自己的本机结果。该标志只用于提示/展示；本机执行还是广播由工作模式、任务目标与工作流名称等规则决定。
 - **兼容验证任务**：内置 `probe` 不调用 AI 或外部命令，直接返回文本；`file-echo` 闭环验证输入下载、校验、产物上传和清单核对。两者仅作节点连通性/文件验证，不是普通任务的前置，也不做适配推断，工作流匹配标志缺省未知。
-- **可选高级工作流**：工作流是可选的高级可复用定义，包含名称、说明、资源范围、权限申请、调用范围与可选的极简节点树（flow），没有脚本或条件执行模板。flow 节点为 `{name, task, outcomes:[{label, next, newSession}]}`，`next` 为下一节点或 null（结束），可递归嵌套；无 flow 的工作流仍按单轮通用 work 任务执行。节点内未归档的已发布工作流名称唯一：草稿可以重名，发布重名被拒绝，归档释放名称；不同节点之间可以同名。调用范围为 `public` / `owner`（默认）/ `explicit` / `nodes`，调用方是任务的源节点；显式指定名称不能绕过节点名单；`explicit` 范围的工作流不进入自动推断候选，也不进入模型/worker 能力摘要；范围随发布修订生效。按名称请求工作流的任务归一为通用 `work` 任务：任务只保存要求名称，执行节点按名称精确匹配本机已发布工作流并绑定其本地 ID 与修订，资源快照只含工作流选中且仍存在于执行节点生效配置中的资源，已发布 flow 随绑定进入任务快照，任务仍是一条普通 NodeService 任务，不新开流程实体或步骤状态机；提交任务的 description 作为启动节点附加输入；执行统一走节点通用 DSH Agent work 执行器。工作流任务可由任意持有同名已发布工作流且调用范围允许的关联节点执行；工作流没有跨节点 ID，没有远端工作流目录。
+- **可选高级工作流**：工作流是可选的高级可复用定义，包含名称、说明、资源范围、权限申请、调用范围与可选的极简节点树（flow），没有脚本或条件执行模板。flow 节点为 `{name, task, outcomes:[{label, next, newSession}]}`，`next` 为下一节点或 null（结束），可递归嵌套；无 flow 的工作流仍按单轮通用 work 任务执行。节点内未归档的已发布工作流名称唯一：草稿可以重名，发布重名被拒绝，归档释放名称；不同节点之间可以同名。调用范围为 `public` / `owner`（默认）/ `explicit` / `nodes`，调用方是任务的源节点；显式指定名称不能绕过节点名单；`explicit` 范围的工作流不进入自动推断候选，也不进入模型/worker 能力摘要；范围随发布修订生效。按名称请求工作流的任务归一为通用 `work` 任务：任务只保存要求名称，执行节点按名称精确匹配本机已发布工作流并绑定其本地 ID 与修订，资源快照只含工作流选中且仍存在于执行节点生效配置中的资源，已发布 flow 随绑定进入任务快照，任务仍是一条普通 NodeService 任务，不新开流程实体或步骤状态机；提交任务的 description 作为启动节点附加输入；执行统一走节点通用 DSH Agent work 执行器。工作流任务可由任意持有同名已发布工作流且调用范围允许的关联节点执行；工作流没有跨节点 ID，没有全局能力目录或除直连发现外的自动目录。
 - **工作流节点流程执行**：首节点新开 session；每个节点给 AI 提供仅对该 Agent 可见的 `dev_worker_workflow_next(conclusion)` 工具，仅按当前节点 outcomes 的 label 匹配并固定第一次有效选择，无效/重复选择不推进；运行器在当前 Agent 轮次与全部子代理结束后才处理选择。选择的结论无 next 或模型没有有效选择时任务自然结束，最后节点回复作为任务 summary，业务“失败”只是普通结论；技术错误与超时保持原失败语义，不触发结论，不自动重试/补选/追问。结论 `newSession=false` 时在同一 session 用下一条用户要求 followup 继续并保留历史；`newSession=true` 时等旧 session 完全结束并释放后新开 session（同任务工作区、模型、standard preset、danger-full-access、DWMWorkspace 归组），新 session 只收到下一节点任务和触发它的结论名，不带旧对话或上一节点回复，跨节点信息通过同一任务工作区的文件传递。整链共享任务 deadline，失败/超时/取消语义沿用原执行器；不是独立工作流运行引擎，不支持并行/汇合/循环、快照版本管理、自动摘要与运行中重试。任务记录携带 `selfChecked`：提交时所选已发布工作流修订存在有效且通过的自检时为 true；自检未执行、未通过或检查失效时任务仍可发起，但不携带已验证动作授权（`admittedPermissions` 为空）且 `selfChecked=false`。
 
 ### 任务状态机与凭据生命周期
@@ -114,18 +118,20 @@ offered -> granted -> result_received -> done | failed
 
 ### 动态节点与邀请转发
 
-节点记录包含 `nodeId`、地址、来源、首次连接时间、最近连接时间、最近尝试时间、在线状态和最近错误。手工配置和任务授予时建立的直连保存为同一种记录；节点关联凭据按方向保存在 DSH 凭据服务中，不写入节点关联 JSON、配置、任务记录或日志。
+节点记录包含 `nodeId`、地址、来源、首次连接时间、最近连接时间、最近尝试时间、在线状态、最近错误，以及发现信息（`discovery`）与发现错误（`discoveryError`）。手工配置和任务授予时建立的直连保存为同一种记录；节点关联凭据按方向保存在 DSH 凭据服务中，不写入节点关联 JSON、配置、任务记录或日志；`peersView` 原样透出 `discovery` 与 `discoveryError`，不含任何凭据。
 
 - 节点互联口令只用于发起关联：一方输入对方地址和互联口令后，双方交换独立关联凭据并保存对方，另一方向无需重复发起。
+- 关联成功后（`addPeer`）双方做一次双向发现交换：`GET /api/node/v1/identity`（关联凭据鉴权）响应在 `nodeId`/`baseUrl`/`protocolVersion` 基础上增加扁平字段 `name`、`description`、`workflows`、`generatedAt`；`POST /api/node/v1/discovery`（关联凭据鉴权）请求 `{protocolVersion, discovery}`、响应 `{ok:true, protocolVersion, nodeId, discovery}`，接收方校验 `discovery.nodeId` 等于认证来源节点、`protocolVersion=4`，保存到 `peer.discovery` 并返回本节点对调用方过滤后的 discovery，发起方也保存对端返回的 discovery。`testPeer` 成功后也刷新 `peer.discovery`；`reconnectPeers` 复用 `testPeer`，重启后自动刷新。交换失败只记录 `peer.discoveryError`，不让已建立的关联失败。`workflows` 是当前节点未归档、已发布、且对认证调用方允许（调用方 = 对端 nodeId，显式调用语义）的工作流摘要，字段仅 `{name, description, revision, selfChecked}`，不含工作流 ID、资源、权限、flow、调用范围名单、凭据或额外网络地址，也不共享本地 observed 网卡地址/hostname；范围判断复用 access-policy 的调用方范围判断：`owner` 对远端不可见、`explicit` 在发现列表按显式调用可见、`nodes` 仅名单内、`public` 可见，草稿/归档不可见；节点名称/描述取 applied 配置。`peer.discovery` 存储形状为 `{nodeId, name, description, baseUrl, protocolVersion, workflows, generatedAt, fetchedAt}`。RPC：`nodePeers.discover {nodeId} -> {peer}`（失败时 RPC 抛错，`peer.discoveryError` 已记录）；`nodePeers.list` 保持现有 `{peers}` 且 peer 带 `discovery`/`discoveryError`。面板节点互联区可查看发现信息并“刷新信息”。
 - 节点启动并完成监听后，尝试用已保存的关联凭据连接已保存节点；双方可以同时拨号，不要求固定发起方。
-- 源节点向广播目标发送任务邀请，包装为 `{ routeHistory: [源节点 ID] }`；offer 体携带任务的目标节点与工作流名称要求（如有）。收到邀请的节点校验 `routeHistory` 为非空、去重合法 UUID 数组，要求末项与认证来源节点一致；若包含本节点则忽略；协议版本不一致的邀请直接被拒绝（当前 `PROTOCOL_VERSION=3`，关联节点需同一版本）。处理节点把自己的 nodeId 加入历史后再计算广播目标，只向未在历史中的直接关联节点继续转发同一 offer。节点按 `offerId` 去重，`seenOffers` 同样以 `expiresAt` 过期。`online=false` 不作为排除条件；缺少出站关联凭据只记录警告并跳过该目标。
+- 源节点向广播目标发送任务邀请，包装为 `{ routeHistory: [源节点 ID] }`；offer 体携带任务的目标节点与工作流名称要求（如有）。收到邀请的节点校验 `routeHistory` 为非空、去重合法 UUID 数组，要求末项与认证来源节点一致；若包含本节点则忽略；协议版本不一致的邀请直接被拒绝（当前 `PROTOCOL_VERSION=4`，关联节点需同一版本）。处理节点把自己的 nodeId 加入历史后再计算广播目标，只向未在历史中的直接关联节点继续转发同一 offer。节点按 `offerId` 去重，`seenOffers` 同样以 `expiresAt` 过期。`online=false` 不作为排除条件；缺少出站关联凭据只记录警告并跳过该目标。
 - 收到邀请的节点按当前生效策略与任务要求判断能否接取：`allowExecute` 关闭、未就绪、目标不是本节点、指定名称但本机没有唯一可用的获准同名工作流、`workflow-strict` 收到无名称任务、`workflow-auto` 无获准候选或匹配不到时都不能接取；能接取才直连源节点接受，不能接取且 `allowForward` 允许时继续转发，两者都不允许时向源节点发送诊断性拒绝（只记录日志，不写任务状态）。广播后源节点不再参与候选、不再本机执行。
 - 有目标的任务只由目标节点接取：非目标节点的 accept 被拒绝（`TARGET_MISMATCH`），目标可经多跳转发到达；目标不能执行时任务最终失败，不回退其他节点或源节点。任务要求工作流名称时，候选必须回传与要求名称一致的本地绑定（本地工作流 ID 与修订），否则不接受。多个远端候选仍唯一授予，按自检优先、最早到达选择，不做负载均衡。
 - 候选节点必须直连源节点，只有连接成功并收到授予后才执行；中间节点不接触结果和产物。
 - 任务 offer 携带任务 `selfChecked`；候选节点 POST accept 时除 `offerId`、`attemptId`、`nodeId`、`baseUrl`、`peerToken` 外自报自身当前自检完成状态 `selfChecked`，work 候选还回传自己本机推断的 `workflowMatched/matchedWorkflowId/matchedWorkflowName`。accept 请求超时跟随邀请剩余有效期（剩余时间加 5 秒余量），不会在等待授予时提前断开。
 - 遴选时间 `selectionMs` 默认 30000ms（节点配置或任务覆盖，允许 0，最大 24 小时）；派发时 `selectionDeadline = min(派发时刻 + selectionMs, expiresAt)`。`selectionDeadline` 之前到达的 accept 全部排队，不提前授予；到点有候选时按 `selfChecked=true` 优先、否则最早到达唯一授予，其余返回 409 `ALREADY_GRANTED`。到点没有候选则继续等待；超过 `selectionDeadline` 且未到 `expiresAt` 时，第一个到达的有效 accept 立即获授，其后拒绝。到 `expiresAt` 仍未授予则废弃等待并以 `NO_CANDIDATE_CONNECTED` 失败。候选自报是偏好信息，不是源节点对候选的远端验证，不提供传输加密或新的信任边界，授予仍唯一，失败不自动重试。
 - 任务过期 `taskDeadlineMs` 默认 2 小时（最小 100ms），创建时固化 `expiresAt`；到期后邀请被丢弃、凭据失效、排队候选被拒绝、已授予任务失败。没有独立 offer 截止。源节点在最终接受和结果阶段再次校验，节点时钟误差不能使过期任务成功执行。
-- 节点协议按路由分别校验：`identity`/`offers` 使用活跃的节点关联凭据，`peers/join` 使用节点互联口令，accept 与诊断性拒绝使用 offer 凭据，任务详情、文件和结果使用 attempt 凭据；人工网页访问口令不能访问节点协议。
+- 节点协议按路由分别校验：`identity`/`discovery`/`offers` 使用活跃的节点关联凭据，`peers/join` 使用节点互联口令，accept 与诊断性拒绝使用 offer 凭据，任务详情、文件和结果使用 attempt 凭据；人工网页访问口令不能访问节点协议。
+- 入站屏蔽只拦截 `/api/node/v1/*`：命中返回 HTTP 403 JSON `{ok:false, error:{code:'NODE_BLOCKED', message:'当前来源已被本节点屏蔽。'}}`。IP 只取 `req.socket.remoteAddress`，绝不读 `x-forwarded-for`/`forwarded`/`x-real-ip`；人工页面和 `/api/node-tasks` 不拦。节点 ID 只能在两种可信情形下判断：关联凭据认证成功后得到的 nodeId；或 `peers/join` 通过互联口令验证后报文体里的 nodeId；`x-node-id` 头本身不可信。覆盖 identity、discovery、offers；accept/reject 在凭据有效后按报文体 nodeId 拦截；任务详情、文件和结果在 attempt 凭据验证后按 `auth.grantedNodeId` 拦截；相关 NodeService 核心方法也要防御性检查。不删除已有 peer、凭据或关联，也不改动出站 testPeer/discovery/广播行为。
 
 ### 节点配置与工作流配置
 
@@ -140,7 +146,7 @@ offered -> granted -> result_received -> done | failed
 - 可选工作流的动作权限由节点上限与工作流申请求交；凭据登录能力只是可行性。只读、可写是界面预设，不保存为独立权限开关。求交与自检用于草稿检查：只有当前已发布修订、当前上下文且自检通过时，才记录已验证的有效动作授权快照（`effectivePermissions`）并写入任务记录；自检未执行、未通过或检查失效时任务仍可执行，但不携带已验证动作授权（`admittedPermissions` 为空），任务记录 `selfChecked=false`。任务执行层没有强制动作白名单与强沙箱，写入与发布类动作只以执行提示约束。
 - 缺省通用 work 任务不走动作授权：worker 仅做本机工作区操作，凭据不进入任务快照；它当前没有执行层强制动作白名单，因此只应接入可信节点并提交可信任务。
 - 启动自检对模型执行最小真实请求。固定模型失败只借用 DSH 默认模型做诊断，不替换执行绑定；模型、可监听端口、配置存储和访问保护不满足时节点不进入可接任务状态。资源可先做无副作用读取；用户明确确认后，自检会对资源上限声明的“修改工作区”与“本地提交”做真实写入验证并尽力回滚清理，无法回滚时披露残留位置并要求手动处理（见第 11 节）；推送、创建 MR、合并和部署没有经过明确测试目标实测时，仍不能作为已验证能力。默认监听 `127.0.0.1:8657`，访问口令首次生成并保存在凭据服务，直接回环免口令，转发头和不同 Host 不享受豁免。
-- 节点配置页的“连接与访问 → 节点互联”区域显示本节点访问地址与互联口令，可显式读取或轮换口令，并管理已关联节点的添加、测试连接和移除；普通配置读取只返回是否已生成口令，不回显明文。
+- 节点配置页的“连接与访问 → 节点互联”区域显示本节点访问地址与互联口令，可显式读取或轮换口令，并管理已关联节点的添加、测试连接和移除，查看对端发现信息并按需刷新；入站屏蔽通过 RPC `nodeBlocks.list` / `nodeBlocks.add` / `nodeBlocks.remove` 添加、移除与列表；普通配置读取只返回是否已生成口令，不回显明文。
 
 ### 失败处理与交互层职责
 
@@ -167,9 +173,9 @@ offered -> granted -> result_received -> done | failed
 - 不做节点通信传输加密；节点协议使用互联口令、关联凭据和任务临时凭据鉴权。
 - 不做多跳结果/文件中继。
 - 不做中间节点拆任务或权限提升。
-- 不做全局能力目录、远端工作流目录或跨节点工作流编号；工作流定向只通过执行节点内的精确名称。
+- 不做全局能力目录、跨节点工作流编号或除直连发现外的自动目录；任务绑定与工作流定向仍只用工作流精确名称。
 - 不内置协作网络拓扑探测、聚合或专用工作流；适配推断与固定广播不执行多节点结果汇总。
-- 不对恶意节点做技术强制：工作模式、允许转发/执行、调用范围、调度许可与资源动作上限对遵守协议的节点生效，源节点无法验证远端节点是否真的遵守。
+- 不对恶意节点做技术强制：工作模式、允许转发/执行、调用范围、调度许可与资源动作上限对遵守协议的节点生效，源节点无法验证远端节点是否真的遵守；入站屏蔽同样不是对恶意节点的技术防御（对方可换 IP/ID 或持有效凭据），IP 匹配在反向代理/NAT 下可能误伤或失效。
 - 不做每任务独立端口。
 - 工作流节点流程不做并行/汇合/循环、快照版本管理、自动摘要与运行中重试，不是独立工作流运行引擎。
 - 不把 DSH 或 QQ 凭据写入任务、报告或节点协议。
@@ -208,7 +214,7 @@ offered -> granted -> result_received -> done | failed
 - 动态直连成功后双方保存节点，重启后加载并重连；
 - 源节点确认本机无法完成后才广播：没有匹配工作流/本机不适合时按固定程序逻辑计算广播目标，向当前全部有关联地址的节点减去路由历史并发同一 offer；离线节点仍可成为目标，缺少出站凭据只警告跳过，没有最大跳数；节点按 `offerId` 去重，历史包含本节点时不再处理；
 - 每个中间节点把自己的 nodeId 加入路由历史再转发给未在历史中的直接关联节点；环状、全连通或多分支拓扑不会回到已访问节点；同一 offerId 经不同分支再次到达时不再处理；
-- 邀请包装只记录 `routeHistory`，offer 携带源、任务、统一截止 `expiresAt`、任务 `selfChecked`、当前任务标志与目标节点/工作流名称要求（如有）；协议版本 3，版本不一致的邀请直接被拒绝，关联节点需同一版本；任务截止 `taskDeadlineMs` 默认 2 小时（`expiresAt = createdAt + taskDeadlineMs`），`selectionMs` 默认 30000ms（可按节点或任务覆盖）；没有 `offerTtlMs`、`maxHops`、`hopCount`、`previousHop`、`offerExpiresAt` 或 `acceptDecisionMs`；
+- 邀请包装只记录 `routeHistory`，offer 携带源、任务、统一截止 `expiresAt`、任务 `selfChecked`、当前任务标志与目标节点/工作流名称要求（如有）；协议版本 4，版本不一致的邀请直接被拒绝，关联节点需同一版本；任务截止 `taskDeadlineMs` 默认 2 小时（`expiresAt = createdAt + taskDeadlineMs`），`selectionMs` 默认 30000ms（可按节点或任务覆盖）；没有 `offerTtlMs`、`maxHops`、`hopCount`、`previousHop`、`offerExpiresAt` 或 `acceptDecisionMs`；
 - 有目标的任务只由目标节点接取：非目标 accept 返回 `TARGET_MISMATCH`，目标可经多跳转发到达，目标不能执行则任务失败、不回退；任务要求工作流名称时候选必须回传与要求名称一致的本地绑定，否则不接受；不能接取且不允许转发的节点发送诊断性拒绝，源节点只记录、不写任务状态；
 - 遴选截止前到达的候选全部排队，到 `selectionDeadline` 按 `selfChecked=true` 优先、否则最早到达唯一授予，其余拒绝；到点无候选则继续等待，超过遴选时间后第一个到达的有效 accept 立即获授、其后拒绝；
 - 候选必须直连源节点才能接受；候选 accept 时自报自身当前自检完成状态 `selfChecked`，accept 请求超时跟随 offer 剩余有效期（剩余时间加 5 秒余量）；授予后任务记录更新为获授候选上报的 `selfChecked`；授予仍唯一；
@@ -217,7 +223,7 @@ offered -> granted -> result_received -> done | failed
 
 **场景故事与测试**：
 
-- 多跳转发与整条路由历史排除、回环/跨链接不重发、离线关联目标、缺少凭据/地址、无目标立即失败、过期邀请丢弃、统一 `expiresAt` 凭据与执行失败、遴选窗口内排队与到点授予的 `selfChecked` 偏好、窗口结束后先到先得、并发唯一授予、到期竞态、适配 local/forward/error 与候选误转发（`SOURCE_UNREACHABLE` 不广播）、文件直连回传、获授失败后不自动重试、协议版本 3 → `test/node-network.test.mjs`
+- 多跳转发与整条路由历史排除、回环/跨链接不重发、离线关联目标、缺少凭据/地址、无目标立即失败、过期邀请丢弃、统一 `expiresAt` 凭据与执行失败、遴选窗口内排队与到点授予的 `selfChecked` 偏好、窗口结束后先到先得、并发唯一授予、到期竞态、适配 local/forward/error 与候选误转发（`SOURCE_UNREACHABLE` 不广播）、文件直连回传、获授失败后不自动重试、协议版本 4 → `test/node-network.test.mjs`
 - 目标定向与名称绑定、工作模式判断、许可开关与诊断拒绝、策略边界复核 → `test/task-targeting.test.mjs`
 
 ### 3. 节点协议鉴权：互联口令、关联凭据与任务临时凭据
@@ -228,7 +234,8 @@ offered -> granted -> result_received -> done | failed
 
 - 普通配置读取不回显互联口令；只有显式操作才显示或复制；轮换后旧口令不能发起新关联；
 - 错误口令、自己或非法地址被拒绝且不留半关联；关联重启后加载并重连；移除关联立即撤销该方向凭据；
-- 节点协议按路由分流校验：identity/offers 用关联凭据，peers/join 用互联口令，accept 用 offer 凭据，文件/详情/结果用 attempt 凭据；人工口令与节点凭据互不通用；缺失或无效返回 401，过期或终态返回 403；
+- 节点协议按路由分流校验：identity/discovery/offers 用关联凭据，peers/join 用互联口令，accept 用 offer 凭据，文件/详情/结果用 attempt 凭据；人工口令与节点凭据互不通用；缺失或无效返回 401，过期或终态返回 403；
+- 入站屏蔽按精确 IP 或节点 ID 拦截节点协议路由，被屏蔽来源收到 403 `NODE_BLOCKED`，不影响人工入口与已有关联（见第 12 节）；
 - offer 凭据只用于接受本次邀请；attempt 凭据绑定 taskId、attemptId 与用途，截止或终态后失效；明文不进入任务视图、任务目录和日志；
 - 临时凭据过期不断开已建立的关联，仍可派发并完成新任务；轮换本节点互联口令不影响既有对端关联；
 - 节点协议不提供传输加密，按可信局域网或 VPN 处理。
@@ -288,7 +295,7 @@ offered -> granted -> result_received -> done | failed
 - 草稿可自由保存但不能执行；编辑形成新修订且不影响已发布版本；发布不要求自检通过，界面在发布前自动保存当前草稿；
 - 权限由节点上限与工作流申请求交，只能收窄；节点禁止某动作时任何工作流不能自行开启取得；
 - 必需能力缺失或不可用、节点、资源或凭据变化使旧检查失效时，发布与发起任务不受阻止，但不再记录已验证授权快照；
-- 工作流任务归一为通用 `work` 任务，任务只保存要求的工作流名称；执行节点按名称精确匹配本机已发布工作流并绑定其本地 ID 与修订，资源快照只含工作流选中且仍存在于执行节点生效配置中的资源；工作流没有跨节点 ID，没有远端工作流目录，任务可由任意持有同名已发布工作流且调用范围允许的关联节点执行；绑定后任务记录 `workflowMatched=true` 与 `matchedWorkflowId/matchedWorkflowName`，并携带 `selfChecked` 与授权快照（自检通过时为已验证的 `effectivePermissions`，否则为空且 `selfChecked=false`）；flow 节点提示同样注入插件简报；
+- 工作流任务归一为通用 `work` 任务，任务只保存要求的工作流名称；执行节点按名称精确匹配本机已发布工作流并绑定其本地 ID 与修订，资源快照只含工作流选中且仍存在于执行节点生效配置中的资源；工作流没有跨节点 ID，没有全局能力目录或除直连发现外的自动目录，任务可由任意持有同名已发布工作流且调用范围允许的关联节点执行；绑定后任务记录 `workflowMatched=true` 与 `matchedWorkflowId/matchedWorkflowName`，并携带 `selfChecked` 与授权快照（自检通过时为已验证的 `effectivePermissions`，否则为空且 `selfChecked=false`）；flow 节点提示同样注入插件简报；
 - 调用范围四档（`public`/`owner`/`explicit`/`nodes`）按任务源节点判定：`owner` 无默认豁免，显式指定名称不能绕过节点名单，`explicit` 仅任务明确请求时可用且不进入自动推断候选与模型/worker 能力摘要，范围随发布修订生效；节点内未归档已发布工作流名称唯一，发布重名拒绝（409），归档释放名称，不同节点可同名；
 - 工作流定义可含可选 flow 节点树：编辑器“节点流程”区在新建工作流时默认根节点且只有结论“完成”（无后续节点）；节点可递归添加下一节点、每条结论可填名称、有下一节点时可勾选“独立新 session”；可添加/删除结论（界面至少保留一条，不是运行时校验）、移除下一节点；不增加节点/树结构校验或新的发布阻断；
 - 带 flow 的任务在准入时由已发布 flow 随 work 进入任务快照，任务仍是一条普通 NodeService 任务，不新开流程实体或步骤状态机；提交任务的 description 作为启动节点附加输入；
@@ -385,3 +392,31 @@ offered -> granted -> result_received -> done | failed
 
 - 确认门禁（节点自检、单资源检查、工作流自检）、Git/SVN/local 真实写入验证、仅声明动作裁剪、回滚状态机与残留/手动处理披露、工作流自检刷新旧检查记录并在通过后记录已验证授权快照、`resourceWarnings` 聚合与旧提示清理 → `test/resource-verification.test.mjs`
 - 既有节点配置自检与工作流契约回归 → `test/node-configuration.test.mjs`
+
+### 12. 直连节点发现与入站屏蔽
+
+**用户场景**：两个节点关联后，用户在面板节点互联区查看对方节点的基本信息与对本节点可见的已发布工作流摘要，并可按需刷新；用户发现某地址或节点异常请求时，可按精确 IP 或节点 ID 添加或移除入站屏蔽，被屏蔽来源不能再对本节点发起节点协议请求。
+
+**可验收结果**：
+
+- 发现：
+  - `GET /api/node/v1/identity`（关联凭据鉴权）响应在原有 `nodeId`/`baseUrl`/`protocolVersion` 基础上增加扁平字段 `name`、`description`、`workflows`、`generatedAt`；
+  - 新增 `POST /api/node/v1/discovery`（关联凭据鉴权）：请求 `{protocolVersion, discovery}`，响应 `{ok:true, protocolVersion, nodeId, discovery}`；接收方校验 `discovery.nodeId` 等于认证来源节点、`protocolVersion=4`，保存到 `peer.discovery` 并返回本节点对调用方过滤后的 discovery；发起方也保存对端返回的 discovery；
+  - `workflows` 是当前节点未归档、已发布、且对认证调用方允许（调用方 = 对端 nodeId，显式调用语义）的工作流摘要，字段仅 `{name, description, revision, selfChecked}`，不含工作流 ID、资源、权限、flow、调用范围名单、凭据或额外网络地址，也不共享本地 observed 网卡地址/hostname；范围判断复用 access-policy 的调用方范围判断：`owner` 对远端不可见、`explicit` 在发现列表按显式调用可见、`nodes` 仅名单内、`public` 可见，草稿/归档不可见；节点名称/描述取 applied 配置；
+  - `addPeer` 关联成功后做一次双向发现交换；`testPeer` 成功后刷新 `peer.discovery`；`reconnectPeers` 复用 `testPeer`，重启后自动刷新；交换失败只记录 `peer.discoveryError`，不让已建立的关联失败；
+  - `peer.discovery` 存储形状为 `{nodeId, name, description, baseUrl, protocolVersion, workflows, generatedAt, fetchedAt}`；peer 记录新增 `discovery` 与 `discoveryError`，`peersView` 原样透出（不含任何凭据）；
+  - RPC：`nodePeers.discover {nodeId} -> {peer}`（失败时 RPC 抛错，`peer.discoveryError` 已记录）；`nodePeers.list` 保持现有 `{peers}` 且 peer 带 `discovery`/`discoveryError`；面板节点互联区可查看并“刷新信息”；
+  - 没有全局能力目录、跨节点工作流 ID 或自动化局域网节点发现；任务仍按工作流名称绑定。
+- 屏蔽：
+  - 节点根目录 `blocks.json` 持久化 `{schemaVersion:1, entries:[{kind:'ip'|'nodeId', value, createdAt}]}`；可添加/移除精确 IP 或节点 ID（UUID，小写归一）；自屏蔽节点 ID 报 `BLOCK_SELF`，重复报 `BLOCK_ALREADY_EXISTS`（409），不存在报 `BLOCK_NOT_FOUND`（404），非法 kind/value 报 400；加载时忽略非法条目并去重；
+  - IPv4/IPv6 归一化：IPv4-mapped IPv6（`::ffff:127.0.0.1`）等价 IPv4；IPv6 规范化；可去方括号/zone；不支持 CIDR/域名/端口；
+  - 只拦截入站节点协议 `/api/node/v1/*`；命中返回 HTTP 403 JSON `{ok:false, error:{code:'NODE_BLOCKED', message:'当前来源已被本节点屏蔽。'}}`；人工页面和 `/api/node-tasks` 不拦；
+  - IP 只取 `req.socket.remoteAddress`，绝不读 `x-forwarded-for`/`forwarded`/`x-real-ip`；节点 ID 只能在两种可信情形下判断：关联凭据认证成功后得到的 nodeId，或 `peers/join` 通过互联口令验证后报文体里的 nodeId；`x-node-id` 头本身不可信；覆盖 identity、discovery、offers；accept/reject 在凭据有效后按报文体 nodeId 拦截；任务详情、文件和结果在 attempt 凭据验证后按 `auth.grantedNodeId` 拦截；相关 NodeService 核心方法也要防御性检查；
+  - 不删除已有 peer、凭据或关联，也不改动出站 testPeer/discovery/广播行为；不影响人工页面，也不阻止本机主动访问对方；
+  - RPC：`nodeBlocks.list {} -> {blocks}`；`nodeBlocks.add {kind, value} -> {block, blocks}`；`nodeBlocks.remove {kind, value} -> {ok:true, blocks}`；
+  - 边界：屏蔽不是对恶意节点的技术防御（对方可换 IP/ID 或持有效凭据）；IP 匹配在反向代理/NAT 下可能误伤或失效。
+
+**场景故事与测试**：
+
+- 关联/testPeer 双向发现交换、identity/discovery 摘要字段与调用方过滤（owner 不可见、explicit 显式可见、nodes 名单、public 可见、草稿/归档不可见）、校验 `discovery.nodeId` 与协议版本、交换失败只记录 discoveryError、`nodePeers.discover`/`nodePeers.list` RPC 契约与面板刷新 → `test/node-discovery.test.mjs`
+- 屏蔽增删与 `blocks.json` 持久化、`BLOCK_SELF`/`BLOCK_ALREADY_EXISTS`/`BLOCK_NOT_FOUND`/400、IP 归一与 IPv4-mapped 等价、方括号/zone 去除、拒绝 CIDR/域名/端口、加载忽略非法条目并去重、403 `NODE_BLOCKED` 覆盖 identity/discovery/offers/accept/reject/tasks 且不读 `x-forwarded-for`、人工页面与 `/api/node-tasks` 不拦、节点 ID 可信判定、不删除既有关联凭据 → `test/node-block.test.mjs`
