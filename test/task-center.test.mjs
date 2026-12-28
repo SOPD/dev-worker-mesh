@@ -219,3 +219,48 @@ test('网页任务中心只展示节点任务，鉴权与文件下载保持，�
   assert.equal((await fetch(base + '/api/tasks/' + node.taskId + '/files/not-a-file', { headers })).status, 404)
   assert.equal(JSON.stringify(detail).includes(h.temp), false)
 })
+
+test('任务读模型可选投影目标节点、要求的工作流名称与绑定的工作流；旧任务缺字段时照常', async () => {
+  const base = { status: 'succeeded', description: '描述', createdAt: '2026-12-26T08:00:00.000Z', updatedAt: '2026-12-26T08:01:00.000Z', files: [], result: { summary: '' } }
+  const nodeId = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+  const targeted = {
+    ...base, taskId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', title: '指定任务', targetNodeId: nodeId, workflowName: '发布流程',
+    selectedWorkflow: { nodeId, workflowId: 'wf-9', workflowName: '发布流程', revision: 3, selectedBy: 'source-node' },
+  }
+  const partial = {
+    ...base, taskId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', title: '部分绑定',
+    selectedWorkflow: { nodeId: '99999999-9999-4999-8999-999999999999' },
+  }
+  const legacy = { ...base, taskId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', title: '旧任务' }
+  const tasks = [targeted, partial, legacy]
+  const center = new TaskCenter({ nodeService: { listTasks: async () => tasks, getTask: id => tasks.find(item => item.taskId === id) || null }, logger: log })
+
+  const listed = await center.list()
+  assert.equal(listed.total, 3)
+  const byId = Object.fromEntries(listed.tasks.map(item => [item.id, item]))
+  assert.equal(byId[targeted.taskId].targetNodeId, nodeId)
+  assert.equal(byId[targeted.taskId].requestedWorkflowName, '发布流程')
+  assert.deepEqual(byId[targeted.taskId].selectedWorkflow, { nodeId, workflowId: 'wf-9', workflowName: '发布流程', revision: 3, selectedBy: 'source-node' })
+  assert.deepEqual(byId[partial.taskId].selectedWorkflow, { nodeId: '99999999-9999-4999-8999-999999999999', workflowId: '', workflowName: '', revision: null, selectedBy: '' })
+  assert.equal('targetNodeId' in byId[partial.taskId], false)
+  assert.equal('requestedWorkflowName' in byId[partial.taskId], false)
+  assert.equal('targetNodeId' in byId[legacy.taskId], false)
+  assert.equal('requestedWorkflowName' in byId[legacy.taskId], false)
+  assert.equal('selectedWorkflow' in byId[legacy.taskId], false)
+
+  const detail = await center.get(targeted.taskId)
+  assert.equal(detail.targetNodeId, nodeId)
+  assert.equal(detail.requestedWorkflowName, '发布流程')
+  assert.equal(detail.selectedWorkflow.workflowName, '发布流程')
+  assert.equal(detail.selectedWorkflow.revision, 3)
+  assert.equal(detail.selectedWorkflow.nodeId, nodeId)
+  const json = JSON.stringify(detail)
+  assert.equal(json.includes('admittedPermissions'), false, '不投影节点内部权限配置')
+  assert.equal(json.includes('ceiling'), false)
+  assert.equal(json.includes('credential'), false)
+
+  const nameSearch = await center.list({ q: '发布流程' })
+  assert.deepEqual(nameSearch.tasks.map(item => item.id), [targeted.taskId])
+  const nodeSearch = await center.list({ q: nodeId })
+  assert.deepEqual(nodeSearch.tasks.map(item => item.id), [targeted.taskId])
+})

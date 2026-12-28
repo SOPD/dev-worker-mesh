@@ -590,3 +590,41 @@ test('flow 路径 tools.register 抛错：以 WORK_RUNNER_UNAVAILABLE 拒绝并�
   assert.equal(harness.agents[0].disposed, true)
   assert.equal(harness.registrations.length, 0)
 }))
+
+test('flow 节点提示按 schedulingGuidance 三档注入或不注入调度许可段落', () => {
+  const node = { name: '打包节点', task: '打包客户端', outcomes: [{ label: '完成', next: null, newSession: false }] }
+  const work = { title: 't', description: 'd', workspaceDir: 'C:\\w', deliverablesDir: 'C:\\w\\deliverables' }
+  const declared = buildFlowNodePrompt(node, { work: { ...work, schedulingGuidance: 'declared' }, isFirst: true, localContext: flowSampleContext })
+  assert.match(declared, /调度许可（仅声明）：/)
+  assert.match(declared, /不检索或读取长期记忆、其他 session、其他项目或用户目录/)
+  assert.match(declared, /只是能力说明，不是本任务的许可/)
+  assert.match(declared, /必须让子代理同样遵守/)
+  assert.equal(declared.includes('调度许可（自动推断）：'), false)
+  const inferred = buildFlowNodePrompt(node, { work: { ...work, schedulingGuidance: 'inferred' }, isFirst: true, localContext: flowSampleContext })
+  assert.match(inferred, /调度许可（自动推断）：/)
+  assert.equal(inferred.includes('调度许可（仅声明）：'), false)
+  const missing = buildFlowNodePrompt(node, { work, isFirst: true, localContext: flowSampleContext })
+  assert.match(missing, /调度许可（自动推断）：/)
+  assert.equal(missing.includes('调度许可（仅声明）：'), false)
+  const global = buildFlowNodePrompt(node, { work: { ...work, schedulingGuidance: 'global' }, isFirst: true, localContext: flowSampleContext })
+  assert.equal(global.includes('调度许可（仅声明）：'), false)
+  assert.equal(global.includes('调度许可（自动推断）：'), false)
+  assert.match(global, /CANNOT_COMPLETE: 原因/)
+  assert.match(global, /不要自行调用工具转发、广播任务或连接其他节点/)
+  assert.match(global, /不要把任何 token、密码、Cookie、口令或凭据写入回复或交付物/)
+})
+
+test('flow runner 把 work.schedulingGuidance 注入每个节点提示', () => withTempTaskDirs(async ({ workspaceDir, deliverablesDir }) => {
+  const harness = createFlowHarness()
+  harness.replyQueue.push([
+    { text: '第一节点回答', toolCalls: [{ args: { conclusion: '继续' } }] },
+    { text: '第二节点回答' },
+  ])
+  const runner = createFlowRunner(harness)
+  await runner({ title: '流程任务', description: '任务描述', workspaceDir, deliverablesDir, flow: rootFlow(), schedulingGuidance: 'declared' })
+  assert.equal(harness.agents[0].prompts.length, 2)
+  for (const prompt of harness.agents[0].prompts) {
+    assert.match(prompt, /调度许可（仅声明）：/)
+    assert.equal(prompt.includes('调度许可（自动推断）：'), false)
+  }
+}))

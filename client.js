@@ -42,7 +42,7 @@ window.__ModuleLoader__.load({
       .bp-page-head{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;margin-bottom:14px;}
       .bp-page-head-main{min-width:0;flex:1 1 280px;}
       .bp-page-title{font-size:22px;font-weight:650;margin:0 0 4px;line-height:1.3;letter-spacing:-.02em;}
-      .bp-page-sub{color:var(--dsw-alias-label-secondary);margin:0;font-size:13px;}
+      .bp-page-sub{color:var(--dsw-alias-label-secondary);margin:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;}
       .bp-page-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
       .bp-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;}
       .bp-row-between{justify-content:space-between;}
@@ -53,13 +53,38 @@ window.__ModuleLoader__.load({
       .bp-tab.on{background:var(--dsw-alias-bg-layer-1);border-color:var(--dsw-alias-border-l1);color:var(--dsw-alias-label-primary);font-weight:600;}
       .bp-card{background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);border-radius:12px;padding:16px;min-width:0;}
       .bp-card h3{font-size:15px;margin:0 0 10px;}
-      .bp-section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;}
+      .bp-section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;margin-bottom:12px;}
+      .bp-section-head-main{flex:1 1 220px;min-width:0;}
       .bp-section-head h3{margin:0;}
-      .bp-section-desc{margin:4px 0 0;font-size:12px;color:var(--dsw-alias-label-secondary);}
+      .bp-section-desc{margin:4px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;}
+      .bp-section-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+      .bp-setting{display:flex;flex-direction:column;min-width:0;margin:0;}
+      .bp-setting + .bp-setting{border-top:1px solid var(--dsw-alias-border-l1);margin-top:10px;padding-top:10px;}
+      .bp-setting-line{display:flex;align-items:center;justify-content:space-between;gap:10px 20px;min-width:0;}
+      .bp-setting-title{flex:1 1 160px;min-width:0;font-size:13px;font-weight:600;line-height:1.45;color:var(--dsw-alias-label-primary);}
+      .bp-setting-control{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 1 min(100%,420px);width:100%;min-width:0;flex-wrap:wrap;}
+      .bp-setting-control-stack{flex-direction:column;align-items:flex-end;gap:4px;}
+      .bp-setting-control > .bp-input,.bp-setting-control > .bp-select,.bp-setting-control > .bp-area{width:100%;min-width:0;}
+      .bp-setting-hint{margin:5px 0 0;font-size:12px;line-height:1.45;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
+      .bp-setting-detail{margin-top:8px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:9px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;}
+      .bp-setting-expand{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;}
+      .bp-setting-expand::after{content:'';width:6px;height:6px;margin-top:-3px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);}
+      .bp-setting-expand[aria-expanded="true"]::after{transform:rotate(-135deg);margin-top:2px;}
+      .bp-setting-expand:hover{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);}
+      .bp-setting-expand:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px;}
+      .bp-switch{position:relative;display:inline-flex;flex:none;width:36px;height:20px;cursor:pointer;}
+      .bp-switch input{position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;}
+      .bp-switch-track{position:absolute;inset:0;border-radius:999px;background:var(--dsw-alias-border-l2);transition:background .15s ease;}
+      .bp-switch-track::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-bg-base);box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform .15s ease;}
+      .bp-switch input:checked + .bp-switch-track{background:var(--dsw-alias-brand-primary);}
+      .bp-switch input:checked + .bp-switch-track::after{transform:translateX(16px);}
+      .bp-switch input:focus-visible + .bp-switch-track{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px;}
+      .bp-switch input:disabled + .bp-switch-track{opacity:.45;cursor:not-allowed;}
       .bp-subcard{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:10px;padding:12px;min-width:0;}
       .bp-subcard + .bp-subcard{margin-top:10px;}
       .bp-subcard h4{margin:0 0 8px;font-size:13px;font-weight:600;}
-      .bp-hint{font-size:12px;color:var(--dsw-alias-label-secondary);}
+      .bp-hint{display:block;min-width:0;font-size:12px;color:var(--dsw-alias-label-secondary);}
+      .bp-hint.bp-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
       p.bp-hint{margin:6px 0 0;}
       .bp-mono{font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;}
       .bp-badge{display:inline-flex;align-items:center;border-radius:999px;padding:1px 8px;font-size:12px;border:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);white-space:nowrap;}
@@ -79,9 +104,6 @@ window.__ModuleLoader__.load({
       .bp-input,.bp-select,.bp-area{width:100%;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);padding:7px 9px;font:inherit;outline:none;}
       .bp-input:focus,.bp-select:focus,.bp-area:focus{border-color:var(--dsw-alias-brand-primary);}
       .bp-area{min-height:74px;resize:vertical;font:inherit;font-size:13px;line-height:1.55;}
-      .bp-grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;align-items:start;}
-      .bp-field{display:flex;flex-direction:column;gap:5px;min-width:0;}
-      .bp-field label{font-size:12px;color:var(--dsw-alias-label-secondary);}
       .bp-check{display:inline-flex;align-items:center;gap:7px;cursor:pointer;user-select:none;}
       .bp-banner{border-radius:9px;padding:9px 12px;margin-bottom:12px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);font-size:13px;}
       .bp-banner.err{color:var(--dsw-alias-state-error-primary);border-color:currentColor;}
@@ -93,6 +115,7 @@ window.__ModuleLoader__.load({
       .bp-kv dd{margin:0;word-break:break-all;}
       .bp-empty{color:var(--dsw-alias-label-secondary);padding:24px 18px;text-align:center;font-size:13px;}
       .bp-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;}
+      .bp-actions-right{justify-content:flex-end;}
       .bp-sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
       .bp-tab:focus-visible,.bp-btn:focus-visible,.bp-filter-tab:focus-visible,.bp-node-nav-item:focus-visible,.bp-wf-item:focus-visible,.bp-task-card:focus-visible,.bp-resource-toggle:focus-visible,.bp-flow-nodecard:focus-visible,.bp-flow-edge-label:focus-visible,.bp-flow-outcome-chip:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px;}
       .bp-task-center{container-type:inline-size;display:flex;flex-direction:column;min-width:0;}
@@ -158,8 +181,7 @@ window.__ModuleLoader__.load({
       .bp-wf-editor-title{font-size:17px;font-weight:650;margin:0;line-height:1.35;overflow-wrap:anywhere;}
       .bp-wf-editor-badges{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;}
       .bp-wf-editor-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
-      .bp-wf-create-mode{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
-      .bp-seg{display:inline-flex;gap:3px;padding:3px;border:1px solid var(--dsw-alias-border-l1);border-radius:9px;background:var(--dsw-alias-bg-layer-2);}
+      .bp-seg{display:inline-flex;gap:3px;padding:3px;border:1px solid var(--dsw-alias-border-l1);border-radius:9px;background:var(--dsw-alias-bg-layer-2);max-width:100%;flex-wrap:wrap;}
       .bp-seg-btn{border:1px solid transparent;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);padding:4px 12px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap;}
       .bp-seg-btn:hover{color:var(--dsw-alias-label-primary);}
       .bp-seg-btn.on{background:var(--dsw-alias-bg-layer-1);border-color:var(--dsw-alias-border-l1);color:var(--dsw-alias-label-primary);font-weight:600;}
@@ -216,9 +238,10 @@ window.__ModuleLoader__.load({
       }
       .bp-node{container-type:inline-size;}
       .bp-lifecycle{position:sticky;top:var(--dsh-frame-top-clearance,0px);z-index:5;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 14px;margin:0 0 14px;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1);box-shadow:0 2px 8px rgba(0,0,0,.08);}
-      .bp-lifecycle-info{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0;}
+      .bp-lifecycle-info{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0;flex:1 1 260px;}
+      .bp-lifecycle-info > div{min-width:0;flex:1 1 200px;}
       .bp-lifecycle-text{font-weight:600;font-size:13px;}
-      .bp-lifecycle-hint{font-size:12px;color:var(--dsw-alias-label-secondary);}
+      .bp-lifecycle-hint{display:block;font-size:12px;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
       .bp-lifecycle-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
       .bp-node-layout{display:grid;grid-template-columns:168px minmax(0,1fr);gap:14px;align-items:start;}
       .bp-node-nav{display:flex;flex-direction:column;gap:2px;position:sticky;top:calc(var(--dsh-frame-top-clearance,0px) + 72px);padding:6px;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1);}
@@ -233,14 +256,19 @@ window.__ModuleLoader__.load({
       .bp-resource-toggle-name{font-weight:600;font-size:13px;overflow-wrap:anywhere;}
       .bp-resource-toggle-caret{display:inline-block;width:14px;color:var(--dsw-alias-label-secondary);font-size:11px;}
       .bp-resource-body{padding:12px;border-top:1px solid var(--dsw-alias-border-l1);}
-      .bp-auth-box{border-top:1px dashed var(--dsw-alias-border-l1);padding-top:10px;display:grid;gap:10px;margin-top:10px;}
-      .bp-auth-title{font-size:13px;font-weight:600;}
       .bp-dialog-backdrop{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:20px;}
       .bp-dialog-backdrop::before{content:'';position:absolute;inset:0;background:var(--dsw-alias-bg-overlay);opacity:.55;}
       .bp-dialog{position:relative;width:min(520px,100%);max-height:min(82vh,640px);overflow:auto;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:14px;padding:20px;box-shadow:0 16px 48px rgba(0,0,0,.28);}
       .bp-dialog-title{margin:0 0 8px;font-size:16px;font-weight:650;}
       .bp-dialog-message{margin:0;font-size:13px;line-height:1.65;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;overflow-wrap:anywhere;}
       .bp-dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:18px;}
+      @container (max-width: 620px){
+        .bp-setting-line{flex-wrap:wrap;align-items:flex-start;}
+        .bp-setting-title{flex:1 1 100%;}
+        .bp-setting-control{flex:1 1 100%;justify-content:space-between;}
+        .bp-setting-control-stack{align-items:stretch;}
+        .bp-setting-control > .bp-input,.bp-setting-control > .bp-select,.bp-setting-control > .bp-area{flex:1 1 auto;}
+      }
       @container (max-width: 720px){
         .bp-node-layout{grid-template-columns:1fr;}
         .bp-node-nav{position:static;flex-direction:row;overflow-x:auto;gap:4px;}
@@ -249,7 +277,6 @@ window.__ModuleLoader__.load({
       @media(max-width:520px){
         .bp-root{padding:14px 10px 32px;}
         .bp-card{padding:12px;}
-        .bp-grid2{grid-template-columns:1fr;}
         .bp-actions .bp-btn{flex:1 1 auto;}
         .bp-lifecycle{position:static;}
       }
@@ -257,10 +284,41 @@ window.__ModuleLoader__.load({
 
 
     function Field({ label, hint, children }) {
-      return h('div', { className: 'bp-field' },
-        label ? h('label', null, label) : null,
-        children,
-        hint ? h('span', { className: 'bp-hint' }, hint) : null,
+      return h('div', { className: 'bp-setting' },
+        h('div', { className: 'bp-setting-line' },
+          label ? h('span', { className: 'bp-setting-title' }, label) : null,
+          h('div', { className: 'bp-setting-control' }, children),
+        ),
+        hint ? h('span', { className: 'bp-setting-hint' }, hint) : null,
+      )
+    }
+
+    function OptionTabs({ value, options, onChange, ariaLabel }) {
+      return h('div', { className: 'bp-seg', role: 'group', 'aria-label': ariaLabel },
+        options.map(([optionValue, label]) => h('button', {
+          key: optionValue,
+          type: 'button',
+          className: 'bp-seg-btn' + (value === optionValue ? ' on' : ''),
+          'aria-pressed': value === optionValue,
+          onClick: () => onChange(optionValue),
+        }, label)),
+      )
+    }
+
+    function ChoiceSetting({ label, hint, options, value, onChange, detail, ariaLabel }) {
+      const [detailsOpen, setDetailsOpen] = useState(false)
+      return h('div', { className: 'bp-setting' },
+        h('div', { className: 'bp-setting-line' },
+          h('span', { className: 'bp-setting-title' }, label),
+          h('div', { className: 'bp-setting-control' },
+            h(OptionTabs, { value, options, onChange, ariaLabel: ariaLabel || label }),
+            detail
+              ? h('button', { type: 'button', className: 'bp-setting-expand', 'aria-expanded': detailsOpen, 'aria-label': detailsOpen ? '收起说明' : '展开说明', title: detailsOpen ? '收起说明' : '展开说明', onClick: () => setDetailsOpen(open => !open) })
+              : null,
+          ),
+        ),
+        hint ? h('span', { className: 'bp-setting-hint' }, hint) : null,
+        detail && detailsOpen ? h('div', { className: 'bp-setting-detail' }, detail) : null,
       )
     }
 
@@ -274,6 +332,21 @@ window.__ModuleLoader__.load({
 
     function Check({ checked, onChange, label, disabled }) {
       return h('label', { className: 'bp-check' }, h('input', { type: 'checkbox', checked: checked === true, disabled, onChange: e => onChange(e.target.checked) }), label)
+    }
+
+    function CheckField({ checked, onChange, label, hint, disabled }) {
+      return h('label', { className: 'bp-setting' },
+        h('span', { className: 'bp-setting-line' },
+          h('span', { className: 'bp-setting-title' }, label),
+          h('span', { className: 'bp-setting-control' },
+            h('span', { className: 'bp-switch' },
+              h('input', { type: 'checkbox', checked: checked === true, disabled, onChange: e => onChange(e.target.checked) }),
+              h('span', { className: 'bp-switch-track', 'aria-hidden': 'true' }),
+            ),
+          ),
+        ),
+        hint ? h('span', { className: 'bp-setting-hint' }, hint) : null,
+      )
     }
 
     function Badge({ children, tone }) {
@@ -295,11 +368,11 @@ window.__ModuleLoader__.load({
       return h('section', { className: 'bp-card' + (className ? ' ' + className : '') },
         title || description || actions
           ? h('div', { className: 'bp-section-head' },
-              h('div', null,
+              h('div', { className: 'bp-section-head-main' },
                 title ? h('h3', null, title) : null,
-                description ? h('p', { className: 'bp-section-desc' }, description) : null,
+                description ? h('p', { className: 'bp-section-desc', title: typeof description === 'string' ? description : undefined }, description) : null,
               ),
-              actions ? h('div', { className: 'bp-row' }, actions) : null,
+              actions ? h('div', { className: 'bp-section-actions' }, actions) : null,
             )
           : null,
         children,
@@ -377,6 +450,43 @@ window.__ModuleLoader__.load({
       return value.length > 8 ? value.slice(0, 8) : value
     }
 
+    const WORK_MODE_OPTIONS = [
+      ['resource', '按资源判断'],
+      ['workflow-auto', '自动推断工作流'],
+      ['workflow-strict', '严格工作流'],
+    ]
+    const SCHEDULING_GUIDANCE_OPTIONS = [
+      ['declared', '仅声明'],
+      ['inferred', '自动推断'],
+      ['global', '全局'],
+    ]
+    const WORKFLOW_ACCESS_SCOPE_OPTIONS = [
+      ['public', '公开'],
+      ['owner', '本机'],
+      ['explicit', '仅工作流指定'],
+      ['nodes', '节点指定'],
+    ]
+    const workflowAccessScopeLabel = scope => (WORKFLOW_ACCESS_SCOPE_OPTIONS.find(([value]) => value === scope) || [null, '本机'])[1]
+    const UUID_LIST_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+    const parseAccessNodeIds = value => {
+      const seen = new Set()
+      const ids = []
+      for (const item of String(value || '').split(/[\s,;，、]+/)) {
+        const id = item.trim()
+        if (!UUID_LIST_PATTERN.test(id) || seen.has(id)) continue
+        seen.add(id)
+        ids.push(id)
+      }
+      return ids
+    }
+    const selectedWorkflowText = selected => {
+      const parts = []
+      if (selected?.workflowName) parts.push(selected.workflowName)
+      if (selected?.revision !== null && selected?.revision !== undefined && selected?.revision !== '') parts.push('修订 ' + selected.revision)
+      if (selected?.nodeId) parts.push('执行节点 ' + selected.nodeId)
+      return parts.length ? parts.join(' · ') : '—'
+    }
+
     const DWM_ICON_NODES = [
       [15.46, 8.41, 2.45],
       [5.46, 16.79, 2.46],
@@ -447,10 +557,17 @@ window.__ModuleLoader__.load({
       return (resource?.ceiling || []).some(item => allowed.includes(item?.action))
     }
     const resourcesNeedWriteConfirm = resources => (resources || []).some(resource => resourceNeedsWriteConfirm(resource))
-    const WRITE_CONFIRM_WARNING = '本次自检包含可真实验证的写入能力。自检会真实执行这些已声明的写入能力：在隔离工作区中修改文件、执行本地提交或 SVN 提交；' +
+    const WRITE_CONFIRM_WARNING = '本次自检包含可真实验证的写入能力。自检会真实执行这些已声明的写入能力：在工作区中修改文件、执行本地提交或 SVN 提交；' +
       '这可能产生不可回滚的提交与变更，SVN 提交会进入仓库历史，即使删除内容历史记录仍会保留。' +
       '自检完成后会尽力回滚/清理；无法回滚时会报告发生了什么和残留位置，需要手动处理。确定继续吗？'
     const COMPOSE_INPUT_LIMIT = 20000
+    const MODEL_MODE_OPTIONS = [['inherit', '继承当前默认'], ['fixed', '手动指定']]
+    const AUTH_METHOD_OPTIONS = [['none', '无需登录'], ['token', '访问令牌'], ['basic', '用户名与口令']]
+    const CREATE_MODE_OPTIONS = [['manual', '手动填写'], ['ai', 'AI 生成草稿']]
+    const WORK_MODE_DETAIL = '按资源判断：只依据本机资源判断。\n自动推断工作流：结合已发布工作流推断。\n严格工作流：只接受明确指定工作流的任务。'
+    const SCHEDULING_DETAIL = '调度许可只改变 worker 提示，不改变访问权限。\n仅声明：只使用任务随附或工作流声明的资源和系统公开运行资源，不搜索其他 session 或项目。\n自动推断：默认关注当前任务，必要时可自行判断其他资源。\n全局：不追加该段提示，不扩大权限。'
+    const MODEL_SOURCE_DETAIL = '继承当前默认：使用 DSH 的默认模型。\n手动指定：固定使用所选 Provider、模型与推理强度。'
+    const ACCESS_SCOPE_DETAIL = '公开：任意源节点（可经转发）可调用。\n本机：仅本节点可调用。\n仅工作流指定：任务明确指定调用时可用。\n节点指定：仅名单内节点可调用。\n范围修改随下一次发布生效。\n节点名单每行一个 UUID，也可用逗号分隔；自动忽略无效项并去重。'
 
     function ResourceVerification({ verification, actions }) {
       if (!verification) return null
@@ -508,17 +625,20 @@ window.__ModuleLoader__.load({
         ['执行位置', task.executionLabel || TASK_MODE_LABELS[task.mode] || task.mode || '—'],
         typeof task.selfChecked === 'boolean' ? ['自检状态', task.selfChecked ? '已完成自检' : '未完成自检'] : null,
         task.workflowMatched === true ? ['工作流匹配', task.matchedWorkflowName ? '已匹配工作流：' + task.matchedWorkflowName : '已匹配已发布工作流'] : task.workflowMatched === false ? ['工作流匹配', '未匹配工作流'] : null,
+        task.targetNodeId ? ['目标节点', task.targetNodeId] : null,
+        task.requestedWorkflowName ? ['要求的工作流', task.requestedWorkflowName] : null,
+        task.selectedWorkflow ? ['绑定的工作流', selectedWorkflowText(task.selectedWorkflow)] : null,
       ].filter(Boolean)
       return h('div', null,
         refreshError ? h('div', { className: 'bp-banner err', style: { marginBottom: '10px' } }, '刷新任务失败：' + refreshError) : null,
         h('div', { className: 'bp-task-detail' },
           h('div', { className: 'bp-task-detail-head' },
-            h('button', { type: 'button', className: 'bp-btn bp-task-back', onClick: onBack }, '← 返回任务列表'),
+            h('button', { type: 'button', className: 'bp-btn bp-task-back', onClick: onBack }, '← 返回列表'),
             h('div', { className: 'bp-row' }, taskTypeBadge(task), task.origin === 'remote' ? h(Badge, { tone: 'info' }, task.originLabel || '接收的远端任务') : null, taskWorkflowBadge(task), taskStatusBadge(task)),
             h('h2', { className: 'bp-task-detail-title' }, task.title || task.id),
             h('div', { className: 'bp-task-id-row' },
               h('span', { className: 'bp-mono bp-hint', title: task.id }, '任务号 ' + shortTaskId(task.id) + '…'),
-              task.id ? h('button', { type: 'button', className: 'bp-btn sm ghost', onClick: () => onCopy?.(task.id) }, '复制完整任务号') : null,
+              task.id ? h('button', { type: 'button', className: 'bp-btn sm ghost', onClick: () => onCopy?.(task.id) }, '复制任务号') : null,
             ),
             (task.subtitle || task.sourceLabel) ? h('div', { className: 'bp-hint' }, [task.subtitle, task.sourceLabel].filter(Boolean).join(' · ')) : null,
             h('div', { className: 'bp-task-meta' },
@@ -548,6 +668,8 @@ window.__ModuleLoader__.load({
       const [composerOpen, setComposerOpen] = useState(false)
       const [newTitle, setNewTitle] = useState('')
       const [newDescription, setNewDescription] = useState('')
+      const [newTargetNodeId, setNewTargetNodeId] = useState('')
+      const [newWorkflowName, setNewWorkflowName] = useState('')
       const [submitting, setSubmitting] = useState(false)
       const [tasks, setTasks] = useState([])
       const [counts, setCounts] = useState(null)
@@ -663,39 +785,43 @@ window.__ModuleLoader__.load({
         if (submitting || !newTitle.trim() || !newDescription.trim()) return
         setError(''); setSubmitting(true)
         try {
-          const created = await rpc('node.task.submit', { title: newTitle.trim(), description: newDescription.trim() })
-          setNewTitle(''); setNewDescription(''); setComposerOpen(false)
+          const payload = { title: newTitle.trim(), description: newDescription.trim() }
+          const targetNodeId = newTargetNodeId.trim()
+          const workflowName = newWorkflowName.trim()
+          if (targetNodeId) payload.targetNodeId = targetNodeId
+          if (workflowName) payload.workflowName = workflowName
+          const created = await rpc('node.task.submit', payload)
+          setNewTitle(''); setNewDescription(''); setNewTargetNodeId(''); setNewWorkflowName(''); setComposerOpen(false)
           setQuery(''); setAppliedQuery(''); setStatus('all')
           setSelectedId(created.taskId); setSelected(null); setDetailLoading(true); setDetailError('')
           setReloadTick(current => current + 1)
-          notify?.('任务已提交：' + created.taskId + '。节点先做本机轻量适配判断；本机不适合或没有匹配工作流时，自动向已关联节点广播邀请。')
+          notify?.('任务已提交：' + created.taskId + '。')
         } catch (error) { setError(error.message) } finally { setSubmitting(false) }
       }
       const copyTaskId = async text => {
         try {
-          if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) throw new Error('当前环境不支持剪贴板，请手动复制任务号。')
+          if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) throw new Error('无法复制，请手动选择任务号。')
           await navigator.clipboard.writeText(text)
           notify?.('完整任务号已复制。')
         } catch (error) { setError(error.message) }
       }
       const totalAll = counts?.total ?? total
       const resultLabel = filtered ? '筛选出 ' + total + ' 项 / 全部 ' + totalAll + ' 项' : '共 ' + total + ' 项'
-      const composer = h('section', { className: 'bp-card bp-composer' },
-        h('div', { className: 'bp-section-head' },
-          h('div', null,
-            h('h3', null, '提交新任务'),
-            h('p', { className: 'bp-section-desc' }, '只需填写任务名称和描述。节点先做本机轻量适配判断：本机适合且有匹配的已发布工作流时在本机隔离工作区执行，否则自动向已关联节点广播邀请；任务结果默认提交到发起节点该任务的任务文件夹。'),
-          ),
-        ),
-        h(Field, { label: '任务名称' }, h(TextInput, { value: newTitle, onChange: setNewTitle, placeholder: '例如：检查风控前端 bug 或 打包 Linux 版客户端' })),
-        h('div', { style: { marginTop: '10px' } }, h(Field, { label: '任务描述' }, h(TextArea, { value: newDescription, rows: 3, placeholder: '描述要做什么、交付什么；已配置的 Git 仓库地址会自动提供给执行节点。', onChange: setNewDescription }))),
-        h('div', { className: 'bp-actions' },
+      const composer = h(SectionCard, {
+        title: '提交新任务',
+        className: 'bp-composer',
+      },
+        h(Field, { label: '任务名称' }, h(TextInput, { value: newTitle, onChange: setNewTitle, placeholder: '例如：检查风控前端 bug' })),
+        h(Field, { label: '任务描述', hint: '说明目标、背景和验收标准。' }, h(TextArea, { value: newDescription, rows: 4, placeholder: '写下要完成的事情', onChange: setNewDescription })),
+        h(Field, { label: '目标节点', hint: '留空自动判断；填写仅该节点接取。' }, h(TextInput, { value: newTargetNodeId, onChange: setNewTargetNodeId, placeholder: '节点 UUID' })),
+        h(Field, { label: '工作流名称', hint: '留空自动匹配；填写仅同名工作流。' }, h(TextInput, { value: newWorkflowName, onChange: setNewWorkflowName, placeholder: '已发布工作流名' })),
+        h('div', { className: 'bp-actions bp-actions-right' },
           h('button', { type: 'button', className: 'bp-btn primary', disabled: submitting || !newTitle.trim() || !newDescription.trim(), onClick: submitTask }, submitting ? '正在提交…' : '提交任务'),
           h('button', { type: 'button', className: 'bp-btn ghost', disabled: submitting, onClick: () => setComposerOpen(false) }, '取消'),
         ),
       )
       return h('div', { className: 'bp-task-center' },
-        h(PageHeader, { title: '任务', subtitle: '本机任务和接收的远端任务都在这里。提交任务只需名称和描述：节点先做本机轻量适配判断，本机不适合或没有匹配工作流时自动向已关联节点广播邀请。' },
+        h(PageHeader, { title: '任务', subtitle: '提交任务只需名称和描述。' },
           h('button', { type: 'button', className: 'bp-btn', disabled: refreshing, onClick: refreshNow }, refreshing ? '刷新中…' : '刷新'),
           h('button', { type: 'button', className: 'bp-btn primary', 'aria-expanded': composerOpen, onClick: () => setComposerOpen(open => !open) }, composerOpen ? '收起提交' : '＋ 提交任务'),
         ),
@@ -717,13 +843,13 @@ window.__ModuleLoader__.load({
           ),
           h('span', { className: 'bp-hint bp-task-result' }, resultLabel),
         ),
-        listError ? h('div', { className: 'bp-banner err' }, tasks.length ? '刷新任务列表失败：' + listError + '。当前显示上次读取的结果。' : '读取任务列表失败：' + listError) : null,
+        listError ? h('div', { className: 'bp-banner err' }, tasks.length ? '刷新失败：' + listError + '，显示上次结果。' : '读取失败：' + listError) : null,
         h('div', { className: 'bp-task-workspace' + (selectedId ? ' has-detail' : '') },
           h('div', { className: 'bp-task-list-pane' },
             !loaded
               ? h('div', { className: 'bp-card bp-empty' }, '正在读取任务…')
               : tasks.length === 0
-              ? h('div', { className: 'bp-card bp-empty' }, filtered ? '没有匹配的任务，调整搜索词或筛选条件后再试。' : '还没有节点任务。点击「提交任务」开始。')
+              ? h('div', { className: 'bp-card bp-empty' }, filtered ? '没有匹配的任务。' : '还没有任务，点击提交。')
               : tasks.map(task => h('button', {
                   key: task.id, type: 'button', className: 'bp-task-card' + (task.id === selectedId ? ' on' : ''),
                   'aria-pressed': task.id === selectedId,
@@ -737,13 +863,13 @@ window.__ModuleLoader__.load({
           ),
           h('div', { className: 'bp-task-detail-pane', 'aria-live': 'polite' },
             !selectedId
-              ? h('div', { className: 'bp-card bp-task-placeholder' }, h('h3', { style: { margin: '0 0 6px' } }, '选择一个任务查看详情'), h('p', { className: 'bp-hint', style: { margin: 0 } }, '选择后可查看摘要、执行信息、任务文件与下载入口。'))
+              ? h('div', { className: 'bp-card bp-task-placeholder' }, h('h3', { style: { margin: '0 0 6px' } }, '选择一个任务'), h('p', { className: 'bp-hint', style: { margin: 0 } }, '查看结果、信息与文件。'))
               : selected
               ? h(TaskDetail, { task: selected, onBack: clearSelected, refreshError: detailError, onCopy: copyTaskId })
               : detailLoading
               ? h('div', { className: 'bp-card bp-empty' }, '正在读取任务详情…')
               : h('div', { className: 'bp-task-detail' },
-                  h('button', { type: 'button', className: 'bp-btn', onClick: clearSelected }, '← 返回任务列表'),
+                  h('button', { type: 'button', className: 'bp-btn', onClick: clearSelected }, '← 返回列表'),
                   h('div', { className: 'bp-banner err', style: { marginTop: '12px' } }, detailError || '任务不存在或已被清理。'),
                 ),
           ),
@@ -805,7 +931,7 @@ window.__ModuleLoader__.load({
           const check = await rpc('nodeConfiguration.check', needsWriteConfirm ? { confirmWriteActions: true } : {})
           const current = await rpc('nodeConfiguration.get')
           setView(current); setDraft(clone(current.desired))
-          notify(check.canStart ? (check.ok ? '当前配置自检通过，可以应用。' : '配置可以应用，但指定模型等部分不可用，请查看自检结果。') : '自检未通过，节点不能应用并接收任务。')
+          notify(check.canStart ? (check.ok ? '自检通过，可应用。' : '部分能力受限，可应用。') : '自检未通过，不能应用。')
         } catch (error) { setError(error.message) } finally { setBusy(false) }
       }
       const apply = async () => {
@@ -835,17 +961,17 @@ window.__ModuleLoader__.load({
       const saveSecret = (resource, value) => act(async () => {
         await rpc('nodeConfiguration.resourceSecret.set', { resourceId: resource.id, value })
         setSecrets(current => ({ ...current, [resource.id]: '' }))
-        notify('登录凭据已交给 DSH 保存，界面不回显。')
+        notify('凭据已保存，不回显。')
       })
-      const removeSecret = resource => act(async () => { await rpc('nodeConfiguration.resourceSecret.remove', { resourceId: resource.id }); notify('已移除该资源的登录凭据。') })
+      const removeSecret = resource => act(async () => { await rpc('nodeConfiguration.resourceSecret.remove', { resourceId: resource.id }); notify('凭据已移除。') })
       const rotate = async () => {
         if (busy) return
         setError(''); setBusy(true)
-        try { const result = await rpc('nodeConfiguration.rotateToken'); setToken(result.token); notify('访问口令已轮换；这里只显示这一次。') }
+        try { const result = await rpc('nodeConfiguration.rotateToken'); setToken(result.token); notify('访问口令已轮换，仅显示一次。') }
         catch (error) { setError(error.message) } finally { setBusy(false) }
       }
       const copyToClipboard = async (text, message) => {
-        if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) throw new Error('当前环境不支持剪贴板，请手动选择内容。')
+        if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) throw new Error('无法复制，请手动选择内容。')
         await navigator.clipboard.writeText(text)
         if (message) notify(message)
       }
@@ -859,15 +985,15 @@ window.__ModuleLoader__.load({
       const rotateLink = async () => {
         if (busy) return
         setError(''); setLinkToken(''); setBusy(true)
-        try { const result = await rpc('nodeLink.rotate'); setLinkToken(result.token); notify('节点互联口令已轮换；已关联节点的独立凭据和网页访问口令不受影响。') }
+        try { const result = await rpc('nodeLink.rotate'); setLinkToken(result.token); notify('互联口令已轮换，关联不受影响。') }
         catch (error) { setError(error.message) } finally { setBusy(false) }
       }
       const copyConnection = async () => {
         setError('')
-        if (!linkUrls.length) { setError('节点监听未运行，没有可用的访问地址。'); return }
+        if (!linkUrls.length) { setError('监听未运行，暂无可用地址。'); return }
         try {
           const result = linkToken ? { token: linkToken } : await rpc('nodeLink.reveal')
-          if (!result?.token) throw new Error('尚未生成节点互联口令。')
+          if (!result?.token) throw new Error('尚未生成互联口令。')
           setLinkToken(result.token)
           await copyToClipboard(linkUrls[0] + '\n互联口令：' + result.token, '节点接入信息已复制。')
         } catch (error) { setError(error.message) }
@@ -875,7 +1001,7 @@ window.__ModuleLoader__.load({
       const addPeer = async () => {
         if (peerBusy) return
         setError('')
-        if (!peerDraft.baseUrl.trim() || !peerDraft.linkToken.trim()) { setError('请输入对方节点地址和互联口令。'); return }
+        if (!peerDraft.baseUrl.trim() || !peerDraft.linkToken.trim()) { setError('请填写地址和互联口令。'); return }
         setPeerBusy(true)
         try {
           await rpc('nodePeers.add', { baseUrl: peerDraft.baseUrl.trim(), linkToken: peerDraft.linkToken.trim() })
@@ -896,7 +1022,7 @@ window.__ModuleLoader__.load({
         if (peerBusy) return
         const confirmed = await confirm({
           title: '移除关联节点',
-          message: '移除节点 ' + peer.nodeId + ' 的关联？本机保存的关联凭据会被清除。',
+          message: '移除该节点关联？凭据将一并清除。',
           confirmLabel: '移除关联',
           tone: 'danger',
         })
@@ -921,14 +1047,14 @@ window.__ModuleLoader__.load({
       else if (!appliedCurrent && view.check?.canStart !== true) cycle = 'blocked'
       else if (!appliedCurrent) cycle = 'ready'
       const cycleLabel = cycle === 'dirty' ? '有未保存的修改'
-        : cycle === 'unchecked' ? '已保存，等待自检'
-        : cycle === 'blocked' ? '自检未通过，不能应用'
-        : cycle === 'ready' ? (view.check?.ok ? '自检通过，可以应用' : '自检通过（部分能力受限），可以应用')
-        : '配置已生效 · 修订 ' + (view.applied?.revision ?? 0)
-      const cycleHint = cycle === 'dirty' ? '界面中有尚未保存的修改。'
-        : cycle === 'unchecked' ? '自检会检查本机目录、监听配置、资源可达性和模型。'
-        : cycle === 'blocked' ? ((view.check?.items || []).find(item => item.blocking)?.message || '请先处理阻断问题，再重新自检。')
-        : cycle === 'ready' ? '已保存的配置尚未应用，运行中的仍是生效版本。'
+        : cycle === 'unchecked' ? '等待自检'
+        : cycle === 'blocked' ? '自检未通过'
+        : cycle === 'ready' ? (view.check?.ok ? '可以应用' : '受限可应用')
+        : '配置已生效'
+      const cycleHint = cycle === 'dirty' ? '保存后运行自检并应用。'
+        : cycle === 'unchecked' ? '自检会检查目录、资源与模型。'
+        : cycle === 'blocked' ? ((view.check?.items || []).find(item => item.blocking)?.message || '修正后重新自检。')
+        : cycle === 'ready' ? '已保存，尚未应用。'
         : '当前没有待应用的修改。'
       const cycleTone = cycle === 'dirty' || cycle === 'unchecked' || cycle === 'blocked' ? (cycle === 'unchecked' ? 'warn' : cycle === 'blocked' ? 'bad' : 'warn') : 'ok'
       const lifecycleBadge = cycle === 'dirty' ? '待保存' : cycle === 'unchecked' ? '待自检' : cycle === 'blocked' ? '自检未通过' : cycle === 'ready' ? (view.check?.ok ? '可应用' : '受限可应用') : '已应用'
@@ -952,7 +1078,7 @@ window.__ModuleLoader__.load({
           h(Badge, { tone: cycleTone }, lifecycleBadge),
           h('div', null,
             h('div', { className: 'bp-lifecycle-text' }, cycleLabel),
-            h('span', { className: 'bp-lifecycle-hint' }, cycleHint),
+            h('span', { className: 'bp-lifecycle-hint', title: cycleHint }, cycleHint),
           ),
         ),
         h('div', { className: 'bp-lifecycle-actions' }, lifecycleActions),
@@ -973,41 +1099,49 @@ window.__ModuleLoader__.load({
             h('dt', null, '监听服务'), h('dd', null, view.listener ? (view.listener.running ? '正在监听 ' + view.applied.host + ':' + view.applied.port : (view.listener.error || '监听未启动')) : '由 DSH 启动时检查'),
           ),
         ),
-        h(SectionCard, { title: '最近自检', description: '自检会检查本机目录、监听配置、资源可达性和模型。', actions: checkBadge },
+        h(SectionCard, { title: '最近自检', description: '检查目录、资源与模型。', actions: checkBadge },
           view.check ? h('div', null,
             (view.check.items || []).length === 0 ? h('p', { className: 'bp-hint', style: { margin: 0 } }, '没有发现问题。') : (view.check.items || []).map((item, index) => h('div', { key: index, className: 'bp-row', style: { alignItems: 'flex-start', marginTop: '6px' } },
               h(Badge, { tone: item.blocking ? 'bad' : item.severity === 'info' ? 'info' : 'warn' }, item.code),
               h('span', { style: { fontSize: '13px' } }, item.message),
             )),
             h('p', { className: 'bp-hint' }, '检查时间 ' + fmtTime(view.check.checkedAt) + ' · 对应修订 ' + view.check.revision),
-            h('p', { className: 'bp-hint' }, view.check.canStart ? (view.check.ok ? '当前配置自检通过，可以应用。' : '配置可以应用，但指定模型等部分不可用，请查看自检结果。') : '自检未通过，节点不能应用并接收任务。'),
-          ) : h('p', { className: 'bp-hint', style: { margin: 0 } }, '自检尚未执行。在生命周期条点击「开始自检」，会检查本机目录、监听配置、资源可达性和模型。'),
+            h('p', { className: 'bp-hint' }, view.check.canStart ? (view.check.ok ? '当前配置可以应用。' : '部分能力受限，可应用。') : '自检未通过，不能应用。'),
+          ) : h('p', { className: 'bp-hint', style: { margin: 0 } }, '尚未自检，可在上方开始。'),
         ),
       )
       const connectionSection = h('div', { className: 'bp-stack' },
-        token ? h('div', { className: 'bp-banner ok', style: { marginBottom: 0 } }, h('strong', null, '新的访问口令（只显示这一次）：'), h('div', { className: 'bp-mono', style: { wordBreak: 'break-all', marginTop: '6px' } }, token)) : null,
-        h(SectionCard, { title: '节点互联', description: '其他节点用这里的地址和互联口令与本节点建立关联；关联需手工发起，不会自动发现其他节点。网页登录访问口令与互联口令相互独立。' },
-          h('div', { className: 'bp-field' },
-            h('span', { className: 'bp-hint', style: { fontWeight: 600 } }, '可访问地址'),
-            linkUrls.length
-              ? linkUrls.map(url => h('div', { key: url, className: 'bp-row', style: { marginTop: '4px' } },
-                  h('span', { className: 'bp-mono', style: { flex: '1 1 220px', wordBreak: 'break-all' } }, url),
-                  h('button', { type: 'button', className: 'bp-btn sm', onClick: () => copyToClipboard(url, '节点地址已复制。').catch(error => setError(error.message)) }, '复制地址'),
-                ))
-              : h('span', { className: 'bp-hint' }, '监听未运行；应用监听配置并启动后这里会显示可访问地址。'),
+        token ? h('div', { className: 'bp-banner ok', style: { marginBottom: 0 } }, h('strong', null, '新访问口令（仅显示一次）：'), h('div', { className: 'bp-mono', style: { wordBreak: 'break-all', marginTop: '6px' } }, token)) : null,
+        h(SectionCard, { title: '节点互联' },
+          h('div', { className: 'bp-setting' },
+            h('div', { className: 'bp-setting-line' },
+              h('span', { className: 'bp-setting-title' }, '可访问地址'),
+              h('div', { className: 'bp-setting-control bp-setting-control-stack' },
+                linkUrls.length
+                  ? linkUrls.map(url => h('div', { key: url, className: 'bp-row', style: { justifyContent: 'flex-end', width: '100%' } },
+                      h('span', { className: 'bp-mono', style: { flex: '1 1 220px', wordBreak: 'break-all' } }, url),
+                      h('button', { type: 'button', className: 'bp-btn sm', onClick: () => copyToClipboard(url, '节点地址已复制。').catch(error => setError(error.message)) }, '复制地址'),
+                    ))
+                  : h('span', { className: 'bp-hint', style: { margin: 0 } }, '监听未运行，应用后显示。'),
+              ),
+            ),
           ),
-          h('div', { className: 'bp-row', style: { marginTop: '10px' } },
-            h('span', { className: 'bp-hint' }, '互联口令'),
-            h(Badge, { tone: view.linkTokenConfigured ? 'ok' : 'bad' }, view.linkTokenConfigured ? '已生成' : '未生成'),
-            h('button', { type: 'button', className: 'bp-btn sm', disabled: busy, onClick: revealLink }, linkToken ? '隐藏互联口令' : '显示互联口令'),
-            h('button', { type: 'button', className: 'bp-btn sm', disabled: busy, onClick: rotateLink }, '轮换互联口令'),
-            h('button', { type: 'button', className: 'bp-btn sm', disabled: !linkUrls.length, onClick: copyConnection }, '复制接入信息'),
+          h('div', { className: 'bp-setting' },
+            h('div', { className: 'bp-setting-line' },
+              h('span', { className: 'bp-setting-title' }, '互联口令'),
+              h('div', { className: 'bp-setting-control' },
+                h(Badge, { tone: view.linkTokenConfigured ? 'ok' : 'bad' }, view.linkTokenConfigured ? '已生成' : '未生成'),
+                h('button', { type: 'button', className: 'bp-btn sm', disabled: busy, onClick: revealLink }, linkToken ? '隐藏口令' : '显示口令'),
+                h('button', { type: 'button', className: 'bp-btn sm', disabled: busy, onClick: rotateLink }, '轮换口令'),
+                h('button', { type: 'button', className: 'bp-btn sm', disabled: !linkUrls.length, onClick: copyConnection }, '复制接入'),
+              ),
+            ),
+            h('span', { className: 'bp-setting-hint' }, '口令默认隐藏，按需读取。'),
           ),
           linkToken ? h('div', { className: 'bp-banner ok', style: { marginTop: '10px', marginBottom: 0 } }, h('div', { className: 'bp-hint' }, '节点互联口令：'), h('div', { className: 'bp-mono', style: { wordBreak: 'break-all', marginTop: '4px' } }, linkToken)) : null,
-          h('p', { className: 'bp-hint' }, '互联口令默认不显示；只有点击“显示互联口令”或“复制接入信息”时才读取。'),
           h('div', { className: 'bp-subcard', style: { marginTop: '12px' } },
             h('h4', null, '已关联节点'),
-      h('p', { className: 'bp-hint', style: { marginTop: 0, marginBottom: '8px' } }, '关联后双方保存独立凭据，重启后自动重连；已关联节点通过节点关联互联构成协作网络。任务邀请会发给这里的节点，也可经已关联节点转发；任务结果默认提交到发起节点该任务的任务文件夹。'),
+            h('p', { className: 'bp-hint bp-line', style: { marginTop: 0, marginBottom: '8px' } }, '重启后自动重连，任务用临时凭据。'),
             peers.length === 0
               ? h('p', { className: 'bp-hint', style: { margin: 0 } }, '还没有关联节点。')
               : peers.map(peer => h('div', { key: peer.nodeId, className: 'bp-subcard' },
@@ -1027,65 +1161,61 @@ window.__ModuleLoader__.load({
           ),
           h('div', { className: 'bp-subcard', style: { marginTop: '10px' } },
             h('h4', null, '添加关联节点'),
-            h('div', { className: 'bp-grid2' },
-              h(Field, { label: '对方节点地址', hint: '例如 http://192.168.1.20:8657' }, h(TextInput, { value: peerDraft.baseUrl, placeholder: 'http://host:port', onChange: value => setPeerDraft(current => ({ ...current, baseUrl: value })) })),
-              h(Field, { label: '对方互联口令' }, h(TextInput, { type: 'password', value: peerDraft.linkToken, autoComplete: 'off', placeholder: '在对方节点配置页获取', onChange: value => setPeerDraft(current => ({ ...current, linkToken: value })) })),
-            ),
+            h(Field, { label: '对方节点地址', hint: '手工关联，不会自动发现。' }, h(TextInput, { value: peerDraft.baseUrl, placeholder: 'http://host:port', onChange: value => setPeerDraft(current => ({ ...current, baseUrl: value })) })),
+            h(Field, { label: '对方互联口令', hint: '只需一方发起，成功后自动重连。' }, h(TextInput, { type: 'password', value: peerDraft.linkToken, autoComplete: 'off', placeholder: '在对方节点配置页获取', onChange: value => setPeerDraft(current => ({ ...current, linkToken: value })) })),
             h('div', { className: 'bp-row', style: { marginTop: '10px' } },
               h('button', { type: 'button', className: 'bp-btn primary', disabled: peerBusy || !peerDraft.baseUrl.trim() || !peerDraft.linkToken.trim(), onClick: addPeer }, peerBusy ? '正在连接…' : '发起关联'),
-              h('span', { className: 'bp-hint' }, '只需一方发起；成功后双方保存独立凭据，后续任务使用临时凭据。'),
             ),
           ),
         ),
-        h(SectionCard, { title: '基本信息和监听访问' },
-          h('div', { className: 'bp-grid2' },
-            h(Field, { label: '节点名称' }, h(TextInput, { value: draft.name, onChange: value => change(next => { next.name = value }) })),
-            h(Field, { label: '说明' }, h(TextInput, { value: draft.description, onChange: value => change(next => { next.description = value }) })),
-            h(Field, { label: '监听地址', hint: '默认只监听本机。开启网络访问时明确选择可被访问的地址。' }, h(TextInput, { value: draft.host, onChange: value => change(next => { next.host = value }) })),
-            h(Field, { label: '端口', hint: '默认 8657；冲突不会自动改端口。' }, h(TextInput, { type: 'number', value: draft.port, onChange: value => change(next => { next.port = Number(value) }) })),
-          ),
-          h('div', { style: { marginTop: '10px' } }, h(Check, { checked: draft.remoteAccess === true, label: '允许非本机访问（需要访问口令）', onChange: value => change(next => { next.remoteAccess = value; if (value && ['127.0.0.1', '::1'].includes(next.host)) next.host = '0.0.0.0'; if (!value) next.host = '127.0.0.1' }) })),
-          h('p', { className: 'bp-hint' }, '从本机直接访问回环地址无需口令；经过反向代理的请求不会按本机免口令处理。'),
-          h('div', { className: 'bp-row', style: { marginTop: '10px' } },
-            h(Badge, { tone: view.tokenConfigured ? 'ok' : 'bad' }, view.tokenConfigured ? '访问口令已生成' : '缺少访问口令'),
-            h('button', { type: 'button', className: 'bp-btn sm', disabled: busy, onClick: rotate }, '轮换访问口令'),
-            h('span', { className: 'bp-hint' }, '口令只保存在 DSH 凭据中，状态接口不回显值。'),
+        h(SectionCard, { title: '基本信息与监听' },
+          h(Field, { label: '节点名称' }, h(TextInput, { value: draft.name, onChange: value => change(next => { next.name = value }) })),
+          h(Field, { label: '说明' }, h(TextInput, { value: draft.description, onChange: value => change(next => { next.description = value }) })),
+          h(Field, { label: '监听地址', hint: '默认仅本机。' }, h(TextInput, { value: draft.host, onChange: value => change(next => { next.host = value }) })),
+          h(Field, { label: '端口', hint: '默认 8657。' }, h(TextInput, { type: 'number', value: draft.port, onChange: value => change(next => { next.port = Number(value) }) })),
+          h(CheckField, { checked: draft.remoteAccess === true, label: '允许非本机访问', hint: '开启后需口令，回环免口令。', onChange: value => change(next => { next.remoteAccess = value; if (value && ['127.0.0.1', '::1'].includes(next.host)) next.host = '0.0.0.0'; if (!value) next.host = '127.0.0.1' }) }),
+          h('div', { className: 'bp-setting' },
+            h('div', { className: 'bp-setting-line' },
+              h('span', { className: 'bp-setting-title' }, '访问口令'),
+              h('div', { className: 'bp-setting-control' },
+                h(Badge, { tone: view.tokenConfigured ? 'ok' : 'bad' }, view.tokenConfigured ? '已生成' : '缺少口令'),
+                h('button', { type: 'button', className: 'bp-btn sm', disabled: busy, onClick: rotate }, '轮换口令'),
+              ),
+            ),
+            h('span', { className: 'bp-setting-hint' }, '口令不回显。'),
           ),
         ),
       )
 
       const execSection = h('div', { className: 'bp-stack' },
+        h(SectionCard, { title: '工作与权限' },
+          h(ChoiceSetting, { label: '工作模式', hint: '决定任务如何路由。', options: WORK_MODE_OPTIONS, value: WORK_MODE_OPTIONS.some(([value]) => value === draft.workMode) ? draft.workMode : 'resource', onChange: value => change(next => { next.workMode = value }), detail: WORK_MODE_DETAIL }),
+          h(ChoiceSetting, { label: '调度许可', hint: '只影响提示，不改权限。', options: SCHEDULING_GUIDANCE_OPTIONS, value: SCHEDULING_GUIDANCE_OPTIONS.some(([value]) => value === draft.schedulingGuidance) ? draft.schedulingGuidance : 'inferred', onChange: value => change(next => { next.schedulingGuidance = value }), detail: SCHEDULING_DETAIL }),
+          h(CheckField, { checked: draft.allowForward !== false, label: '允许转发', hint: '可转交其他关联节点。', onChange: value => change(next => { next.allowForward = value }) }),
+          h(CheckField, { checked: draft.allowExecute !== false, label: '允许执行', hint: '本节点可接收并执行。', onChange: value => change(next => { next.allowExecute = value }) }),
+        ),
         h(SectionCard, { title: '工作模型' },
-          h('div', { className: 'bp-grid2' },
-            h(Field, { label: '模型来源' }, h('select', { className: 'bp-select', value: draft.model.mode, onChange: e => change(next => { next.model.mode = e.target.value }) },
-              h('option', { value: 'inherit' }, '继承 DSH 当前默认模型'), h('option', { value: 'fixed' }, '手动指定可用模型'),
-            )),
-            draft.model.mode === 'fixed' ? h(Field, { label: 'Provider' }, h('select', { className: 'bp-select', value: draft.model.provider, onChange: e => change(next => { next.model.provider = e.target.value; next.model.model = ''; next.model.reasoningEffort = '' }) },
-              h('option', { value: '' }, '选择 provider'), providers.map(provider => h('option', { key: provider, value: provider }, provider)),
-            )) : null,
-            draft.model.mode === 'fixed' ? h(Field, { label: '模型' }, h('select', { className: 'bp-select', value: draft.model.model, onChange: e => change(next => { next.model.model = e.target.value; next.model.reasoningEffort = '' }) },
-              h('option', { value: '' }, '选择模型'), fixedModels.map(model => h('option', { key: model.id, value: model.id }, model.name + ' · ' + model.id)),
-            )) : null,
-            h(Field, { label: '推理强度', hint: '可留空，由模型默认值决定；仅填写所选模型支持的强度。切换模型会清空。' }, h(TextInput, { value: draft.model.reasoningEffort || '', onChange: value => change(next => { next.model.reasoningEffort = value }) })),
-          ),
-          h('p', { className: 'bp-hint' }, view.modelCatalog?.defaultSelection ? 'DSH 默认：' + view.modelCatalog.defaultSelection.provider + ' / ' + view.modelCatalog.defaultSelection.model : 'DSH 没有可继承的默认模型。'),
-          h('p', { className: 'bp-hint' }, '自检会实际调用模型。手动模型失败时只探测默认模型用于诊断，不会悄悄改变执行绑定。'),
+          h(ChoiceSetting, { label: '模型来源', hint: view.modelCatalog?.defaultSelection ? '默认：' + view.modelCatalog.defaultSelection.provider + ' / ' + view.modelCatalog.defaultSelection.model : '没有可继承的默认模型。', options: MODEL_MODE_OPTIONS, value: MODEL_MODE_OPTIONS.some(([value]) => value === draft.model.mode) ? draft.model.mode : 'inherit', onChange: value => change(next => { next.model.mode = value }), detail: MODEL_SOURCE_DETAIL }),
+          draft.model.mode === 'fixed' ? h(Field, { label: 'Provider' }, h('select', { className: 'bp-select', value: draft.model.provider, onChange: e => change(next => { next.model.provider = e.target.value; next.model.model = ''; next.model.reasoningEffort = '' }) },
+            h('option', { value: '' }, '选择 Provider'), providers.map(provider => h('option', { key: provider, value: provider }, provider)),
+          )) : null,
+          draft.model.mode === 'fixed' ? h(Field, { label: '模型', hint: '自检会调用模型，失败不改绑定。' }, h('select', { className: 'bp-select', value: draft.model.model, onChange: e => change(next => { next.model.model = e.target.value; next.model.reasoningEffort = '' }) },
+            h('option', { value: '' }, '选择模型'), fixedModels.map(model => h('option', { key: model.id, value: model.id }, model.name + ' · ' + model.id)),
+          )) : null,
+          h(Field, { label: '推理强度', hint: '留空用默认值。' }, h(TextInput, { value: draft.model.reasoningEffort || '', onChange: value => change(next => { next.model.reasoningEffort = value }) })),
         ),
         h(SectionCard, { title: '工作区' },
-          h('div', { className: 'bp-grid2' },
-            h(Field, { label: '工作区根目录', hint: '任务在隔离工作区中读写，不直接修改资源来源。' }, h(TextInput, { value: draft.workspace.rootDir, onChange: value => change(next => { next.workspace.rootDir = value }) })),
-            h(Field, { label: '保留天数' }, h(TextInput, { type: 'number', value: draft.workspace.retentionDays, onChange: value => change(next => { next.workspace.retentionDays = Number(value) }) })),
-          ),
+          h(Field, { label: '工作区根目录', hint: '任务独立读写，不改来源。' }, h(TextInput, { value: draft.workspace.rootDir, onChange: value => change(next => { next.workspace.rootDir = value }) })),
+          h(Field, { label: '保留天数' }, h(TextInput, { type: 'number', value: draft.workspace.retentionDays, onChange: value => change(next => { next.workspace.retentionDays = Number(value) }) })),
         ),
       )
       const resourcesSection = h('div', { className: 'bp-stack' },
         h(SectionCard, {
-          title: '资源与授权上限',
-          description: '资源地址与登录方式只在这里维护；工作流只能引用并收窄这些授权。',
+          title: '资源与授权',
           actions: h('button', { type: 'button', className: 'bp-btn', onClick: addResource }, '＋ 添加资源'),
         },
           draft.resources.length === 0
-            ? h('p', { className: 'bp-hint', style: { margin: 0 } }, '尚未配置资源。添加并应用 Git 仓库地址后，提交的任务会直接使用这些仓库。')
+            ? h('p', { className: 'bp-hint', style: { margin: 0 } }, '尚未配置资源。')
             : h('div', null, draft.resources.map(resource => {
                 const type = view.resourceTypes[resource.kind] || { actions: [], label: resource.kind }
                 const appliedResource = view.applied?.resources?.find(item => item.id === resource.id)
@@ -1104,27 +1234,19 @@ window.__ModuleLoader__.load({
                     ),
                   ),
                   expanded ? h('div', { className: 'bp-resource-body' },
-                    h('div', { className: 'bp-grid2' },
-                      h(Field, { label: '名称' }, h(TextInput, { value: resource.name, onChange: value => change(next => { next.resources.find(item => item.id === resource.id).name = value }) })),
-                      h(Field, { label: '类型' }, h('select', { className: 'bp-select', value: resource.kind, onChange: e => change(next => { const item = next.resources.find(r => r.id === resource.id); item.kind = e.target.value; item.ceiling = [] }) },
-                        Object.entries(view.resourceTypes).map(([key, item]) => h('option', { key, value: key }, item.label)),
-                      )),
-                      h(Field, { label: '地址', hint: type.locator || '资源位置' }, h(TextInput, { value: resource.locator, onChange: value => change(next => { next.resources.find(item => item.id === resource.id).locator = value }) })),
-                      h(Field, { label: '登录方式' }, h('select', { className: 'bp-select', value: resource.auth.method, onChange: e => change(next => { next.resources.find(item => item.id === resource.id).auth.method = e.target.value }) },
-                        h('option', { value: 'none' }, '无需登录'), h('option', { value: 'token' }, '访问令牌'), h('option', { value: 'basic' }, '用户名与口令'),
-                      )),
-                      resource.auth.method === 'basic' ? h(Field, { label: '用户名' }, h(TextInput, { value: resource.auth.username || '', onChange: value => change(next => { next.resources.find(item => item.id === resource.id).auth.username = value }) })) : null,
-                    ),
-                    resource.auth.method !== 'none' && appliedResource ? h('div', { className: 'bp-auth-box' },
-                      h('div', { className: 'bp-auth-title' }, '登录凭据'),
-                      h('div', { className: 'bp-row' },
-                        h('input', { className: 'bp-input', style: { flex: '1 1 200px' }, type: 'password', autoComplete: 'new-password', placeholder: '输入凭据（只提交给 DSH 凭据服务）', value: secrets[resource.id] || '', onChange: e => setSecrets(current => ({ ...current, [resource.id]: e.target.value })) }),
-                        h('button', { type: 'button', className: 'bp-btn', disabled: busy || !(secrets[resource.id] || '').trim(), onClick: () => saveSecret(resource, secrets[resource.id]) }, '保存凭据'),
-                        h('button', { type: 'button', className: 'bp-btn danger', disabled: busy, onClick: () => removeSecret(resource) }, '清除凭据'),
-                      ),
-                    ) : resource.auth.method !== 'none' ? h('p', { className: 'bp-hint' }, '应用节点配置后，才能为这个资源单独保存凭据。') : null,
-                    h('div', { className: 'bp-row', style: { marginTop: '10px' } },
-                      h('span', { className: 'bp-hint' }, '节点最多允许：'),
+                    h(Field, { label: '名称' }, h(TextInput, { value: resource.name, onChange: value => change(next => { next.resources.find(item => item.id === resource.id).name = value }) })),
+                    h(ChoiceSetting, { label: '类型', options: Object.entries(view.resourceTypes).map(([key, item]) => [key, item.label]), value: resource.kind, onChange: value => change(next => { const item = next.resources.find(r => r.id === resource.id); item.kind = value; item.ceiling = [] }) }),
+                    h(Field, { label: '地址', hint: type.locator || '资源位置' }, h(TextInput, { value: resource.locator, onChange: value => change(next => { next.resources.find(item => item.id === resource.id).locator = value }) })),
+                    h(ChoiceSetting, { label: '登录方式', options: AUTH_METHOD_OPTIONS, value: resource.auth.method, onChange: value => change(next => { next.resources.find(item => item.id === resource.id).auth.method = value }) }),
+                    resource.auth.method === 'basic' ? h(Field, { label: '用户名' }, h(TextInput, { value: resource.auth.username || '', onChange: value => change(next => { next.resources.find(item => item.id === resource.id).auth.username = value }) })) : null,
+                    resource.auth.method !== 'none' && appliedResource
+                      ? h(Field, { label: '登录凭据', hint: '凭据仅提交给 DSH，不回显。' },
+                          h('input', { key: 'secret', className: 'bp-input', style: { flex: '1 1 160px', width: 'auto' }, type: 'password', autoComplete: 'new-password', placeholder: '输入凭据', value: secrets[resource.id] || '', onChange: e => setSecrets(current => ({ ...current, [resource.id]: e.target.value })) }),
+                          h('button', { key: 'save', type: 'button', className: 'bp-btn', disabled: busy || !(secrets[resource.id] || '').trim(), onClick: () => saveSecret(resource, secrets[resource.id]) }, '保存'),
+                          h('button', { key: 'clear', type: 'button', className: 'bp-btn danger', disabled: busy, onClick: () => removeSecret(resource) }, '清除'),
+                        )
+                      : resource.auth.method !== 'none' ? h('p', { className: 'bp-hint bp-line', style: { margin: '10px 0 0' } }, '应用后可保存凭据。') : null,
+                    h(Field, { label: '节点最多允许', hint: '工作流只能收窄。' },
                       type.actions.map(action => h('label', { key: action, className: 'bp-check', style: { marginRight: '12px' } },
                         h('input', { type: 'checkbox', checked: resource.ceiling.some(item => item.action === action), onChange: e => toggleGrant(resource, action, e.target.checked) }), view.actions[action]?.label || action,
                       )),
@@ -1140,7 +1262,7 @@ window.__ModuleLoader__.load({
         ),
       )
       return h('div', { className: 'bp-node' },
-        h(PageHeader, { title: '节点配置', subtitle: '配置本机节点的监听、模型、工作区与资源授权；保存并自检后应用生效。' },
+        h(PageHeader, { title: '节点配置', subtitle: '保存并自检后应用生效。' },
           h('button', { type: 'button', className: 'bp-btn', disabled: busy, onClick: load }, '重新读取'),
         ),
         lifecycle,
@@ -1185,6 +1307,7 @@ window.__ModuleLoader__.load({
       const [aiPrompt, setAiPrompt] = useState('')
       const [createMode, setCreateMode] = useState('manual')
       const [showRun, setShowRun] = useState(false)
+      const [accessNodeText, setAccessNodeText] = useState('')
       const [busy, setBusy] = useState(false)
       const { confirm, dialog } = useConfirmDialog()
       const load = useCallback(async (preferId = '') => {
@@ -1193,18 +1316,18 @@ window.__ModuleLoader__.load({
           setData(workflows); setNode(nodeView)
           const target = preferId || selectedId
           const record = workflows.workflows.find(item => item.id === target)
-          if (record) { setSelectedId(record.id); setEditor(clone(record.draft)) }
+          if (record) { setSelectedId(record.id); setEditor(clone(record.draft)); setAccessNodeText((record.draft.access?.nodeIds || []).join('\n')) }
         } catch (error) { setError(error.message) }
       }, [selectedId])
       useEffect(() => { load() }, [])
-      const blankDraft = () => ({ name: '', description: '', resources: [], permissions: [], flow: blankFlowNode() })
-      const choose = record => { setSelectedId(record.id); setEditor(clone(record.draft)); setCreateMode('manual'); setShowRun(false) }
-      const startNew = () => { setSelectedId(''); setEditor(blankDraft()); setCreateMode('manual'); setAiPrompt(''); setShowRun(false) }
-      const goBack = () => { setSelectedId(''); setEditor(null); setCreateMode('manual'); setShowRun(false) }
+      const blankDraft = () => ({ name: '', description: '', resources: [], permissions: [], access: { scope: 'owner', nodeIds: [] }, flow: blankFlowNode() })
+      const choose = record => { setSelectedId(record.id); setEditor(clone(record.draft)); setAccessNodeText((record.draft.access?.nodeIds || []).join('\n')); setCreateMode('manual'); setShowRun(false) }
+      const startNew = () => { setSelectedId(''); setEditor(blankDraft()); setAccessNodeText(''); setCreateMode('manual'); setAiPrompt(''); setShowRun(false) }
+      const goBack = () => { setSelectedId(''); setEditor(null); setAccessNodeText(''); setCreateMode('manual'); setShowRun(false) }
       const change = mutate => setEditor(current => { const next = clone(current); mutate(next); return next })
       const save = async () => {
         const result = await rpc('workflow.save', { workflow: editor, expectedRevision: editor.revision })
-        setSelectedId(result.id); setEditor(clone(result.draft)); return result
+        setSelectedId(result.id); setEditor(clone(result.draft)); setAccessNodeText((result.draft.access?.nodeIds || []).join('\n')); return result
       }
       const act = async (fn, message) => {
         if (busy) return
@@ -1213,7 +1336,7 @@ window.__ModuleLoader__.load({
         catch (error) { setError(error.message) } finally { setBusy(false) }
       }
       const writeConfirmOptions = { title: '确认真实写入验证', message: WRITE_CONFIRM_WARNING, confirmLabel: '确认并继续', tone: 'danger' }
-      const proposedNote = () => (editor?.proposedResources || []).length ? ' 提议的新资源已写入节点配置，请到节点配置的资源页填写登录凭据并应用。' : ''
+      const proposedNote = () => (editor?.proposedResources || []).length ? ' 提议资源已写入。' : ''
       const saveAndCheck = async () => {
         if (busy) return
         const needsWriteConfirm = workflowNeedsWriteConfirm(editor, node)
@@ -1223,7 +1346,7 @@ window.__ModuleLoader__.load({
           const saved = await save()
           const check = await rpc('workflow.check', { id: saved.id, ...(needsWriteConfirm ? { confirmWriteActions: true } : {}) })
           await load(saved.id)
-          notify(check.ok ? '工作流自检通过；自检为可选项，不阻止发布，可直接发布。' + proposedNote() : '工作流自检未通过：' + (check.blockers?.[0]?.message || '请查看自检结果。') + ' 自检为可选项，不阻止发布，可按需处理后发布。')
+          notify((check.ok ? '自检通过，可发布。' : '自检未通过，可查看结果。') + proposedNote())
         } catch (error) { setError(error.message) } finally { setBusy(false) }
       }
       const publish = async () => {
@@ -1233,16 +1356,16 @@ window.__ModuleLoader__.load({
           const saved = await save()
           await rpc('workflow.publish', { id: saved.id })
           await load(saved.id)
-          notify('工作流已发布；自检为可选项，可按需执行。' + proposedNote())
+          notify('工作流已发布。' + proposedNote())
         } catch (error) { setError(error.message) } finally { setBusy(false) }
       }
       const compose = async () => {
         if (busy || !aiPrompt.trim()) return
-        if (aiPrompt.trim().length > COMPOSE_INPUT_LIMIT) { setError(`生成输入超过 ${COMPOSE_INPUT_LIMIT} 字符上限（当前 ${aiPrompt.trim().length}），请精简内容或拆分后重试。`); return }
+        if (aiPrompt.trim().length > COMPOSE_INPUT_LIMIT) { setError(`生成输入超过 ${COMPOSE_INPUT_LIMIT} 字符上限（当前 ${aiPrompt.trim().length}）。`); return }
         setError(''); setBusy(true)
         try {
           const result = await rpc('workflow.compose', { description: aiPrompt })
-          setSelectedId(''); setEditor(clone(result.draft)); setCreateMode('manual'); notify(result.note || 'AI 已生成草稿，可直接发布或先自检。')
+          setSelectedId(''); setEditor(clone(result.draft)); setAccessNodeText((result.draft.access?.nodeIds || []).join('\n')); setCreateMode('manual'); notify('草稿已生成，可继续修改或发布。')
         } catch (error) { setError(error.message) } finally { setBusy(false) }
       }
       if (!data || !node) return h('div', { className: 'bp-card bp-empty' }, '正在读取工作流…')
@@ -1275,7 +1398,7 @@ window.__ModuleLoader__.load({
             editor.id ? h('button', { key: 'archive', type: 'button', className: 'bp-btn danger', disabled: busy, onClick: () => act(async () => { const result = await rpc('workflow.archive', { id: editor.id }); setEditor(null); setShowRun(false); setCreateMode('manual'); return result }, '工作流已归档。') }, '归档') : null,
           ].filter(Boolean) : []
       const workflowList = data.workflows.length === 0
-        ? h('p', { className: 'bp-hint bp-wf-side-empty', style: { margin: 0 } }, '还没有工作流。工作流只引用节点资源，不在这里保存地址和凭据。')
+        ? h('p', { className: 'bp-hint bp-wf-side-empty', style: { margin: 0 } }, '还没有工作流。')
         : data.workflows.map(item => h('button', {
             key: item.id, type: 'button', className: 'bp-wf-item' + (item.id === selectedId ? ' on' : ''), 'aria-pressed': item.id === selectedId, onClick: () => choose(item),
           },
@@ -1285,30 +1408,24 @@ window.__ModuleLoader__.load({
               item.published ? h(Badge, { tone: item.availability?.selfChecked ? 'ok' : '' }, item.availability?.selfChecked ? '已完成自检' : '未自检') : null,
             ),
           ))
-      const composeCard = h('section', { className: 'bp-card' },
-        h('div', { className: 'bp-section-head' },
-          h('div', null,
-            h('h3', null, '用描述生成草稿'),
-            h('p', { className: 'bp-section-desc' }, 'AI 分析描述或粘贴的流水线文件并规划节点流程，优先复用节点现有资源，必要时提议新资源；生成后可在「节点流程」区查看和调整节点树。提议的新资源会在发布或自检时自动写入节点配置，登录凭据需要随后在节点资源页填写。生成结果不会自动保存、授予权限或发布。'),
-          ),
+      const composeCard = h(SectionCard, {
+        title: '用描述生成草稿',
+      },
+        h(Field, { label: '生成描述', hint: (String(editor?.name || '').trim() || String(editor?.description || '').trim() || (editor?.resources || []).length || (editor?.permissions || []).length || (editor?.proposedResources || []).length) ? '生成会替换当前新建草稿。' : '生成后可继续修改或发布。' },
+          h(TextArea, { value: aiPrompt, rows: 5, placeholder: '描述目标，或粘贴流水线文件。', onChange: setAiPrompt }),
         ),
-        h(TextArea, { value: aiPrompt, rows: 5, placeholder: '描述工作流目标，也可以直接粘贴 Jenkinsfile 等现有流水线文件。AI 会分析流程并补充所需资源；资源账号需要你随后填写。', onChange: setAiPrompt }),
-        h('p', { className: 'bp-hint', style: { margin: '6px 0 0' } }, '粘贴的完整流水线只作为本次生成输入，不会原样存为工作流说明；生成输入上限 ' + COMPOSE_INPUT_LIMIT + ' 字符，超限会明确报错，不会截断。'),
-        (String(editor?.name || '').trim() || String(editor?.description || '').trim() || (editor?.resources || []).length || (editor?.permissions || []).length || (editor?.proposedResources || []).length)
-          ? h('p', { className: 'bp-hint' }, '生成草稿会替换当前新建草稿中已填写或已生成的内容。')
-          : null,
-        h('div', { className: 'bp-actions' },
+        h('div', { className: 'bp-actions bp-actions-right' },
           h('button', { type: 'button', className: 'bp-btn primary', disabled: busy || !aiPrompt.trim(), onClick: compose }, busy ? '正在生成…' : '生成草稿'),
         ),
       )
       const editorView = !editor
         ? h('div', { className: 'bp-wf-main bp-card bp-wf-empty' },
-            h('h3', { style: { margin: '0 0 6px' } }, '选择一个工作流查看或编辑'),
-            h('p', { className: 'bp-hint', style: { margin: 0 } }, '从左侧选择一个工作流，或点击右上角「新建工作流」。'),
+            h('h3', { style: { margin: '0 0 6px' } }, '选择一个工作流'),
+            h('p', { className: 'bp-hint', style: { margin: 0 } }, '从左侧选择，或新建。'),
           )
         : h('div', { className: 'bp-wf-main' },
             h('section', { className: 'bp-card bp-wf-editor-head' },
-              h('button', { type: 'button', className: 'bp-btn bp-wf-back', onClick: goBack }, '← 返回工作流列表'),
+              h('button', { type: 'button', className: 'bp-btn bp-wf-back', onClick: goBack }, '← 返回列表'),
               h('div', { className: 'bp-wf-editor-top' },
                 h('div', { style: { minWidth: 0 } },
                   h('h3', { className: 'bp-wf-editor-title' }, creating ? '新建工作流' : (editor.name || '未命名工作流')),
@@ -1316,31 +1433,42 @@ window.__ModuleLoader__.load({
                     creating ? h(Badge, { tone: 'warn' }, '新建未发布') : h(Badge, { tone: 'info' }, '草稿修订 ' + editor.revision),
                     record?.published ? h(Badge, { tone: 'info' }, '已发布修订 ' + record.published.revision) : null,
                     record?.published ? h(Badge, { tone: record.availability?.selfChecked ? 'ok' : '' }, record.availability?.selfChecked ? '已完成自检' : '未自检') : null,
+                    record?.published ? h(Badge, { tone: 'info' }, '调用范围：' + workflowAccessScopeLabel(record.published.access?.scope)) : null,
                   ),
                 ),
                 creating && createMode === 'ai' ? null : h('div', { className: 'bp-wf-editor-actions' }, editorActions),
               ),
-              creating ? h('div', { className: 'bp-wf-create-mode' },
-                h('span', { className: 'bp-hint', style: { fontWeight: 600 } }, '创建方式'),
-                h('div', { className: 'bp-seg', role: 'group', 'aria-label': '工作流创建方式' },
-                  h('button', { type: 'button', className: 'bp-seg-btn' + (createMode === 'manual' ? ' on' : ''), 'aria-pressed': createMode === 'manual', onClick: () => setCreateMode('manual') }, '手动填写'),
-                  h('button', { type: 'button', className: 'bp-seg-btn' + (createMode === 'ai' ? ' on' : ''), 'aria-pressed': createMode === 'ai', onClick: () => setCreateMode('ai') }, 'AI 生成草稿'),
-                ),
-              ) : null,
+              creating ? h(ChoiceSetting, { label: '创建方式', hint: '手动填写或由 AI 生成。', options: CREATE_MODE_OPTIONS, value: createMode, onChange: setCreateMode }) : null,
             ),
             creating && createMode === 'ai' ? composeCard : h('div', { className: 'bp-stack' },
-              availableForRun && showRun ? h(WorkflowRunPanel, { notify, setError, initialWorkflowId: record.id }) : null,
+              availableForRun && showRun ? h(WorkflowRunPanel, { notify, setError, initialWorkflowId: record.id, localNodeId: node?.nodeId || '' }) : null,
            h(SectionCard, { title: '基本信息' },
-              h('div', { className: 'bp-stack' },
-               h(Field, { label: '名称' }, h(TextInput, { value: editor.name, onChange: value => change(next => { next.name = value }) })),
-               h(Field, { label: '描述' }, h(TextArea, { value: editor.description, rows: 3, onChange: value => change(next => { next.description = value }) })),
-             ),
+              h(Field, { label: '名称' }, h(TextInput, { value: editor.name, onChange: value => change(next => { next.name = value }) })),
+              h(Field, { label: '描述' }, h(TextArea, { value: editor.description, rows: 3, onChange: value => change(next => { next.description = value }) })),
            ),
-           h(SectionCard, { title: '节点流程', description: '任务描述作为本次启动输入附在启动节点任务后；流程按 AI 调用工具选出的结论推进，同一 session 或独立新 session，无后续结论自然结束。' },
+           h(SectionCard, { title: '调用范围' },
+             h(ChoiceSetting, {
+               label: '范围',
+               hint: '修改随下次发布生效。',
+               options: WORKFLOW_ACCESS_SCOPE_OPTIONS,
+               value: WORKFLOW_ACCESS_SCOPE_OPTIONS.some(([value]) => value === (editor.access?.scope || 'owner')) ? (editor.access?.scope || 'owner') : 'owner',
+               onChange: scope => {
+                 change(next => { next.access = { scope, nodeIds: scope === 'nodes' ? (next.access?.nodeIds || []) : [] } })
+                 if (scope !== 'nodes') setAccessNodeText('')
+               },
+               detail: ACCESS_SCOPE_DETAIL,
+             }),
+             (editor.access?.scope || 'owner') === 'nodes'
+               ? h(Field, { label: '节点名单', hint: '每行一个 UUID，已保留 ' + ((editor.access?.nodeIds || []).length) + ' 个。' },
+                   h(TextArea, { value: accessNodeText, rows: 4, placeholder: '每行一个 UUID，可用逗号分隔', onChange: value => { setAccessNodeText(value); change(next => { next.access = { scope: 'nodes', nodeIds: parseAccessNodeIds(value) } }) } }),
+                 )
+               : null,
+           ),
+           h(SectionCard, { title: '节点流程' },
              editor.flow
                 ? h(FlowTreeEditor, { key: editor.id || selectedId || 'new', flow: editor.flow, change })
                : h('div', null,
-                    h('p', { className: 'bp-hint', style: { margin: 0 } }, '还没有节点。添加起始节点后，任务从该节点开始，按结论逐节点推进。'),
+                     h('p', { className: 'bp-hint', style: { margin: 0 } }, '还没有节点。'),
                     h('div', { className: 'bp-actions', style: { marginTop: '10px' } },
                       h('button', { type: 'button', className: 'bp-btn', onClick: addStartNode }, '＋ 添加起始节点'),
                     ),
@@ -1349,8 +1477,8 @@ window.__ModuleLoader__.load({
             h(SectionCard, { title: '资源与权限' },
               (editor.proposedResources || []).length > 0 ? h('div', { className: 'bp-resource-block' },
                 h('div', { className: 'bp-resource-head' },
-                  h('strong', null, 'AI 提议的新资源（发布或自检时创建）'),
-                  h('span', { className: 'bp-hint' }, '与下方已应用资源区分；发布或自检时会写入节点配置，登录凭据需要随后在节点配置的资源页填写并应用。'),
+                  h('strong', null, 'AI 提议资源'),
+                  h('span', { className: 'bp-hint' }, '发布或自检时写入，凭据后填。'),
                 ),
                 ...(editor.proposedResources || []).map(proposal => h('div', { key: proposal.key, className: 'bp-task-file', style: { marginTop: '6px', alignItems: 'flex-start' } },
                   h('div', { style: { minWidth: 0 } },
@@ -1362,7 +1490,7 @@ window.__ModuleLoader__.load({
                 )),
               ) : null,
               resources.length === 0
-                ? h('p', { className: 'bp-hint', style: { margin: 0 } }, '节点还没有已应用的资源，请先到节点配置页面添加并应用。')
+                ? h('p', { className: 'bp-hint', style: { margin: 0 } }, '节点还没有可用资源。')
                 : resources.map(resource => {
                     const selectedResource = (editor.resources || []).includes(resource.id)
                     const actions = node.resourceTypes[resource.kind]?.actions || []
@@ -1398,17 +1526,19 @@ window.__ModuleLoader__.load({
                       ) : null,
                     )
                   }),
-              h('p', { className: 'bp-hint' }, '节点上限是最大授权；工作流只能收窄。自检是可选的，不阻止发布或执行；但有效授权与写入能力的真实验证只在通过的自检后生效，不会因平台声称有权限就视为通过。通用执行器没有强制的动作白名单，只以提示约束写入与发布类动作，工作流任务只在可信节点使用。'),
+              h('p', { className: 'bp-hint bp-line' }, '仅可收窄授权，自检后生效。'),
             ),
-            record ? h(SectionCard, { title: '自检与发布' },
-              record.published ? h('p', { className: 'bp-hint', style: { marginTop: 0 } }, '已发布修订 ' + record.published.revision + '。编辑当前草稿不会改动已发布版本或正在执行的任务。') : h('p', { className: 'bp-hint', style: { marginTop: 0 } }, '尚未发布。发布后可在任务中选择；自检为可选项，不阻止发布。'),
+            record ? h(SectionCard, {
+              title: '自检与发布',
+              description: record.published ? '已发布修订 ' + record.published.revision + '；自检可选。' : '尚未发布；自检可选。',
+            },
               h('div', { className: 'bp-row' },
                 h(Badge, { tone: record.draftCheck?.ok ? 'ok' : record.draftCheck ? 'bad' : 'warn' }, record.draftCheck ? (record.draftCheck.ok ? '草稿自检通过' : '草稿自检未通过') : '草稿尚未检查'),
                 record.published ? h(Badge, { tone: record.availability?.selfChecked ? 'ok' : '' }, record.availability?.selfChecked ? '发布修订已完成自检' : '发布修订未自检') : null,
               ),
               (record.draftCheck?.blockers || []).map((item, index) => h('div', { key: index, className: 'bp-banner err', style: { margin: '8px 0 0' } }, item.message)),
               (record.draftCheck?.narrowed || []).map((item, index) => h('div', { key: index, className: 'bp-banner', style: { margin: '8px 0 0' } }, '已收窄：' + item.message)),
-              (record.draftCheck?.effective || []).length ? h('p', { className: 'bp-hint' }, '实际授权：' + record.draftCheck.effective.map(item => actionLabel(item.action)).join('、')) : h('p', { className: 'bp-hint' }, '当前没有已验证的实际授权；通过自检后会显示有效授权。'),
+              (record.draftCheck?.effective || []).length ? h('p', { className: 'bp-hint' }, '实际授权：' + record.draftCheck.effective.map(item => actionLabel(item.action)).join('、')) : h('p', { className: 'bp-hint' }, '尚无已验证授权。'),
               (record.draftCheck?.resourceWarnings || []).map((item, index) => h('div', { key: index, className: 'bp-banner warn', style: { margin: '8px 0 0' } }, item.message || item)),
               (editor.resources || []).map(resourceId => {
                 const verification = node.appliedCheck?.resources?.[resourceId]?.verification
@@ -1419,11 +1549,14 @@ window.__ModuleLoader__.load({
                   h(ResourceVerification, { verification, actions: data.actions || node.actions }),
                 )
               }),
-              (record.availability?.blockers || []).length && record.published ? h('p', { className: 'bp-hint' }, '自检提示（不阻止执行）：' + record.availability.blockers.map(item => item.message).join('；')) : null,
-            ) : h(SectionCard, { title: '自检与发布' }, h('p', { className: 'bp-hint', style: { margin: 0 } }, '新建工作流填写完成后可直接发布；自检为可选项，执行后可在此查看自检结果。')),
+              (record.availability?.blockers || []).length && record.published ? h('p', { className: 'bp-hint' }, '提示：' + record.availability.blockers.map(item => item.message).join('；')) : null,
+            ) : h(SectionCard, {
+              title: '自检与发布',
+              description: '填写完成后可发布。',
+            }),
             ))
       return h('div', { className: 'bp-workflow-page' },
-        h(PageHeader, { title: '工作流', subtitle: '定义可复用的资源与权限；发布后即可发起任务，自检为可选项。' },
+        h(PageHeader, { title: '工作流', subtitle: '发布后可发起工作流任务。' },
           h('button', { type: 'button', className: 'bp-btn', disabled: busy, onClick: () => act(async () => { await load(); return null }) }, '刷新'),
           h('button', { type: 'button', className: 'bp-btn primary', onClick: startNew }, '＋ 新建工作流'),
         ),
@@ -1494,7 +1627,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'bp-flow-overview' },
           h('div', { className: 'bp-flow-overview-head' },
             h('span', { className: 'bp-hint', style: { fontWeight: 600 } }, '流程总览'),
-            h('span', { className: 'bp-hint' }, '点击节点卡查看并编辑该节点；点击结论标签查看这个结果的后续。'),
+            h('span', { className: 'bp-hint' }, '点击节点或标签查看设置。'),
           ),
           h('div', { className: 'bp-flow-overview-scroll' },
             h(FlowTreeBranch, { node: flow, path: [], isRoot: true, selectedPath, selectedOutcome, onSelectNode: selectNode, onSelectOutcome: selectOutcome }),
@@ -1505,10 +1638,10 @@ window.__ModuleLoader__.load({
             parentOutcome
               ? h('span', null, '来源：', h('strong', null, parent.name || '未命名节点'), ' · 结论「', parentOutcome.label || '未命名结论', '」')
               : h('span', null, '来源：启动'),
-            parentOutcome ? (parentOutcome.newSession === true ? h(Badge, { tone: 'info' }, '独立新 session') : h('span', { className: 'bp-hint' }, '沿用上一节点的 session')) : null,
+            parentOutcome ? (parentOutcome.newSession === true ? h(Badge, { tone: 'info' }, '独立新会话') : h('span', { className: 'bp-hint' }, '沿用上一节点会话。')) : null,
           ),
-          h('div', { style: { marginTop: '10px' } }, h(Field, { label: '节点名称' }, h(TextInput, { value: node.name, placeholder: '例如：检查源码并汇总结论', onChange: value => updateNode(selectedPath, target => { target.name = value }) }))),
-          h('div', { style: { marginTop: '10px' } }, h(Field, { label: '任务', hint: '描述该节点要做什么；启动节点还会收到发起任务时填写的任务描述。' }, h(TextArea, { value: node.task, rows: 3, onChange: value => updateNode(selectedPath, target => { target.task = value }) }))),
+          h(Field, { label: '节点名称' }, h(TextInput, { value: node.name, placeholder: '例如：汇总检查结论', onChange: value => updateNode(selectedPath, target => { target.name = value }) })),
+          h(Field, { label: '任务', hint: '描述本节点要做什么。' }, h(TextArea, { value: node.task, rows: 3, onChange: value => updateNode(selectedPath, target => { target.task = value }) })),
           h('div', { className: 'bp-row bp-row-between', style: { marginTop: '12px' } },
             h('span', { className: 'bp-hint', style: { fontWeight: 600 } }, '结果'),
             h('button', { type: 'button', className: 'bp-btn sm', onClick: addOutcome }, '＋ 添加结论'),
@@ -1518,18 +1651,18 @@ window.__ModuleLoader__.load({
                 outcomes.map((item, index) => h('button', { key: 'chip-' + index, type: 'button', className: 'bp-flow-outcome-chip' + (selectedOutcome === index ? ' on' : ''), 'aria-pressed': selectedOutcome === index, onClick: () => selectOutcome(selectedPath, index) },
                   h('span', { className: 'bp-flow-outcome-chip-label' }, item.label || '未命名结论'),
                   h('span', { className: 'bp-flow-outcome-chip-dest' }, item.next ? '→ ' + (item.next.name || '未命名节点') : '→ 结束流程'),
-                  item.newSession === true ? h('span', { className: 'bp-flow-chip-session' }, '独立 session') : null,
+                  item.newSession === true ? h('span', { className: 'bp-flow-chip-session' }, '独立会话') : null,
                 )),
               )
-            : h('p', { className: 'bp-hint', style: { margin: '8px 0 0' } }, '这个节点还没有结果；点击「＋ 添加结论」为一个结果设置去向。'),
+            : h('p', { className: 'bp-hint', style: { margin: '8px 0 0' } }, '还没有结论。'),
           outcome ? h('div', { className: 'bp-flow-outcome-edit' },
             h('div', { className: 'bp-flow-outcome-edit-head' },
               h('span', { className: 'bp-hint', style: { fontWeight: 600 } }, '结论设置'),
               outcomes.length > 1 ? h('button', { type: 'button', className: 'bp-btn sm danger', onClick: () => removeOutcome(selectedOutcome) }, '删除结论') : null,
             ),
-            h('div', { style: { marginTop: '8px' } }, h(Field, { label: '结论名称' }, h(TextInput, { value: outcome.label, placeholder: '例如：检查通过', onChange: value => updateNode(selectedPath, target => { target.outcomes[selectedOutcome].label = value }) }))),
+            h(Field, { label: '结论名称' }, h(TextInput, { value: outcome.label, placeholder: '例如：检查通过', onChange: value => updateNode(selectedPath, target => { target.outcomes[selectedOutcome].label = value }) })),
             outcome.next
-              ? h('div', { style: { marginTop: '8px' } }, h(Check, { checked: outcome.newSession === true, label: '独立新 session（不勾选则沿用当前 session）', onChange: value => updateNode(selectedPath, target => { target.outcomes[selectedOutcome].newSession = value }) }))
+              ? h(CheckField, { checked: outcome.newSession === true, label: '独立新会话', hint: '不勾选则沿用当前会话。', onChange: value => updateNode(selectedPath, target => { target.outcomes[selectedOutcome].newSession = value }) })
               : null,
             h('div', { className: 'bp-actions', style: { marginTop: '10px' } },
               outcome.next
@@ -1538,18 +1671,18 @@ window.__ModuleLoader__.load({
             ),
             outcome.next
               ? h('div', { className: 'bp-flow-subtree' },
-                  h('p', { className: 'bp-hint', style: { margin: '0 0 6px' } }, '这个结果的后续节点：'),
+                  h('p', { className: 'bp-hint', style: { margin: '0 0 6px' } }, '后续节点'),
                   h('div', { className: 'bp-flow-overview-scroll' },
                     h(FlowTreeBranch, { node: outcome.next, path: [...selectedPath, selectedOutcome], selectedPath, selectedOutcome, onSelectNode: selectNode, onSelectOutcome: selectOutcome }),
                   ),
                 )
-              : h('p', { className: 'bp-hint', style: { margin: '10px 0 0' } }, '这个结果没有后续节点，流程到此结束'),
+              : h('p', { className: 'bp-hint', style: { margin: '10px 0 0' } }, '流程到此结束。'),
           ) : null,
         ) : null,
       )
     }
 
-   function WorkflowRunPanel({ notify, setError, initialWorkflowId = '' }) {
+   function WorkflowRunPanel({ notify, setError, initialWorkflowId = '', localNodeId = '' }) {
       const [list, setList] = useState([])
       const [workflowId, setWorkflowId] = useState(initialWorkflowId || '')
       const [title, setTitle] = useState('')
@@ -1573,27 +1706,26 @@ window.__ModuleLoader__.load({
         if (!record || busy) return
         setError(''); setBusy(true)
         try {
-          const task = await rpc('node.task.submit', { title, description, workflowId: record.id })
-          notify('工作流任务 ' + task.taskId + ' 已提交，可在「任务」页查看。')
+          const payload = { title, description }
+          const workflowName = String(record.published?.name || '').trim()
+          if (workflowName) payload.workflowName = workflowName
+          if (localNodeId) payload.targetNodeId = localNodeId
+          const task = await rpc('node.task.submit', payload)
+          notify('任务已提交：' + task.taskId + '。')
           setTitle(''); setDescription('')
         } catch (error) { setError(error.message) } finally { setBusy(false) }
       }
       return h(SectionCard, {
         title: '发起工作流任务',
-        description: '只列出已发布的工作流；任务会固定所选发布版本。自检不是发布或执行的前置：任务会记录提交时的自检状态，未自检的任务没有已验证的授权。',
-        actions: h('button', { type: 'button', className: 'bp-btn sm', onClick: refresh }, '刷新可用列表'),
+        actions: h('button', { type: 'button', className: 'bp-btn sm', onClick: refresh }, '刷新列表'),
       },
         list.length === 0
-          ? h('p', { className: 'bp-hint', style: { margin: 0 } }, '当前没有已发布的工作流。请先发布一个工作流。')
+          ? h('p', { className: 'bp-hint', style: { margin: 0 } }, '还没有已发布的工作流。')
           : h('div', null,
-              h('div', { className: 'bp-grid2' },
-                h(Field, { label: '工作流', hint: '任务会固定这个发布版本。' }, h('select', { className: 'bp-select', value: workflowId, onChange: e => setWorkflowId(e.target.value) }, list.map(item => h('option', { key: item.id, value: item.id }, item.published.name + ' · 修订 ' + item.published.revision)))),
-                h(Field, { label: '任务名称' }, h(TextInput, { value: title, onChange: setTitle, placeholder: '例如：检查源码' })),
-              ),
-              h('div', { style: { marginTop: '10px' } }, h(Field, { label: '任务描述' }, h(TextArea, { value: description, rows: 3, onChange: setDescription }))),
-              h('p', { className: 'bp-hint' }, '任务由当前节点的 DSH Agent 执行，固定该发布版本，只使用该工作流选中的资源；工作流任务只在当前节点执行，不自动转发。'),
-              h('p', { className: 'bp-hint' }, '任务描述会附在启动节点的任务之后作为本次启动输入；流程按 AI 调用工具选出的结论推进，可在同一 session 或独立新 session 继续，没有后续结论的节点执行完自然结束。'),
-              h('div', { className: 'bp-actions' }, h('button', { type: 'button', className: 'bp-btn primary', disabled: busy || !record || !title.trim() || !description.trim(), onClick: submit }, busy ? '正在提交…' : '提交工作流任务')),
+              h(Field, { label: '工作流', hint: '仅列出已发布版本；固定所选修订。' }, h('select', { className: 'bp-select', value: workflowId, onChange: e => setWorkflowId(e.target.value) }, list.map(item => h('option', { key: item.id, value: item.id }, item.published.name + ' · 修订 ' + item.published.revision)))),
+              h(Field, { label: '任务名称' }, h(TextInput, { value: title, onChange: setTitle, placeholder: '例如：检查源码' })),
+              h(Field, { label: '任务描述', hint: '描述目标、范围与交付物。' }, h(TextArea, { value: description, rows: 3, onChange: setDescription })),
+              h('div', { className: 'bp-actions bp-actions-right' }, h('button', { type: 'button', className: 'bp-btn primary', disabled: busy || !record || !title.trim() || !description.trim(), onClick: submit }, busy ? '正在提交…' : '提交任务')),
             ),
       )
     }

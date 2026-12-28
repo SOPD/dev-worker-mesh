@@ -57,7 +57,7 @@ function parseRpcEnvelope(message, endpoint) {
 const NODE_TASK_SKILL = [
   '---',
   'name: dsh-dev-worker-mesh',
-  'description: 节点任务：提交与查询节点任务、关联节点。源节点先做本机轻量适配推断，本机不适合或无匹配工作流时自动向已关联节点广播邀请；任务结果默认提交到源节点该任务的任务文件夹。',
+  'description: 节点任务：提交与查询节点任务、关联节点。任务可选目标节点与工作流精确名称；未指定时源节点先做本机轻量适配推断，不能本机执行才向已关联节点广播邀请；任务结果默认提交到源节点该任务的任务文件夹。',
   '---',
   '',
   '# dsh-dev-worker-mesh',
@@ -65,27 +65,28 @@ const NODE_TASK_SKILL = [
   'dev-worker-mesh 是运行在 DSH 中的多节点任务插件。当用户要求提交节点任务、查询任务状态或关联节点时使用。Skill 只说明用法，不授予任何权限。',
   '',
   '## 产品口径',
-  '- 提交任务只需标题和描述；源节点是唯一提交入口、任务写者和结果接收者。任务结果默认提交到源节点该任务的任务文件夹（output/）：结果摘要与结果文件直接提交，不经过中间节点。',
-  '- 提交后源节点先做本机轻量适配推断：不调用工具、不探索，只依据本机环境、已配置资源与已发布工作流判断任务能否在本机完成。',
-  '- 本机适合且存在与任务目标匹配的已发布可用工作流时，任务在源节点隔离工作区执行；未找到匹配工作流或本机不适合时，源节点向全部广播目标（当前全部关联节点减去路由历史）固定广播同一任务邀请，仍由一个节点执行。',
-  '- 多个候选接受时，源节点按遴选时间授予，同一任务同一时间只有一个获授节点；获授节点直连源节点接受、执行并提交结果。',
-  '- 本机适配推断失败（模型错误、超时或结果无法解析）时不广播，任务按失败处理。',
-  '- 节点关联需要对方节点地址和互联口令，手工建立；之后保存关联并尝试重连。不会自动发现设备；已关联节点通过节点关联互联构成去中心化的协作网络，任意节点都可发起任务。',
-  '- 节点协议使用互联口令、关联凭据和任务临时凭据鉴权，但不提供传输加密，仅按可信局域网或 VPN 使用；任务与各类凭据的过期遵循同一截止时间语义，过期后一律无效。',
-  '- 资源、授权、工作流与自检是配置和检查提示：worker 以 danger-full-access 无人值守运行，没有强制动作白名单，隔离工作区不等于安全沙箱。',
-  '- 任务的 workflowMatched 与 matchedWorkflow 标志只是本机适配推断的提示与展示信息，不构成硬拦截，也不决定执行位置。',
-  '- 跨平台打包、关键文档调研等是通过任务描述和节点环境实现的使用场景，不是内置功能；不支持按名称指定执行节点。',
+  '- 提交任务只需标题和描述，可选 targetNodeId（目标节点 ID）与 workflowName（已发布工作流的精确名称）；源节点是唯一提交入口、任务写者和结果接收者。任务结果默认提交到源节点该任务的任务文件夹（output/）：结果摘要与结果文件直接提交，不经过中间节点。',
+  '- 无目标时本机优先：指定工作流名称且本机唯一可用时，绑定本机同名已发布工作流直接本机执行；否则按节点工作模式判断（resource 按资源适配推断，workflow-auto 只能从获准且匹配的工作流中选择并绑定，workflow-strict 不本机执行无名称任务）。只有不能本机执行才向全部广播目标（当前全部关联节点减去路由历史）广播同一任务邀请，广播后源节点不再参与候选。',
+  '- 有目标时只由目标节点接取，非目标绝不接受；目标不能执行则任务失败并汇报，不回退其他节点，目标可经多跳转发到达。多个远端候选仍按遴选时间唯一授予（自检优先、否则最早到达），同一任务同一时间只有一个获授节点；获授节点直连源节点接受、执行并提交结果。',
+  '- 工作流没有跨节点 ID：任务只保存要求名称，执行节点绑定自己本地同名已发布工作流的 ID 与修订，没有远端工作流目录。节点内未归档的已发布工作流名称唯一，不同节点可以同名；按名称请求的工作流任务可由持有同名已发布工作流且调用范围允许的关联节点执行。',
+  '- 节点可配置工作模式、工作流调用范围（公开/本机/仅工作流指定/节点指定，调用方是任务源节点，默认本机）、允许转发（只限制转发别人的邀请）、允许执行（限制本节点全部本地工作）与调度许可（仅声明/自动推断/全局三档，默认自动推断）；发起自己的任务不受转发/执行开关限制。调度许可只是 worker 提示，不改变访问权限。',
+  '- 本机适配推断失败（模型错误、超时或结果无法解析）时不广播，任务按失败处理。执行一旦开始或获得执行资格后失败即终止并汇报，不自动广播、不重试、不换工作流、不重选；只有执行前判断本机不适合才可能广播。',
+  '- 任务的 workflowMatched 与 matchedWorkflow 标志用于提示与展示；本机执行还是广播由工作模式、任务目标与工作流名称决定。',
+  '- 节点关联需要对方节点地址和互联口令，手工建立；之后保存关联并尝试重连。不会自动发现设备；已关联节点通过节点关联互联构成去中心化的协作网络，任意节点都可发起任务。目标节点按节点 ID（UUID）填写，没有按名称查找节点的能力。',
+  '- 节点协议使用互联口令、关联凭据和任务临时凭据鉴权，但不提供传输加密，仅按可信局域网或 VPN 使用；任务与各类凭据的过期遵循同一截止时间语义，过期后一律无效。节点协议版本为 3，关联节点需同一版本。',
+  '- 资源、授权、工作流、自检、调用范围与调度许可都是配置和检查提示：worker 以 danger-full-access 无人值守运行，没有强制动作白名单，任务工作区不等于安全沙箱。策略开关与范围约束对遵守协议的节点生效，不是对恶意节点的技术防御。',
+  '- 跨平台打包、关键文档调研等是通过任务描述和节点环境实现的使用场景，不是内置功能。',
   '',
   '## 术语',
   ...formatGlossaryLines(),
   '',
   '## 工具',
-  '- `dev_worker_task_submit`：提交一个任务，只需提供 `title` 和 `description`。不要要求用户选择执行方式或工作流类型；提交后源节点先做本机轻量适配推断，本机不适合或无匹配工作流时自动向已关联节点广播邀请。',
+  '- `dev_worker_task_submit`：提交一个任务，只需提供 `title` 和 `description`，可选 `targetNodeId`（目标节点 ID）与 `workflowName`（已发布工作流的精确名称）。不要要求用户选择执行方式或工作流类型；未指定时源节点先做本机轻量适配推断，不能本机执行才自动向已关联节点广播邀请。',
   '- `dev_worker_task_status`：按任务 UUID 查看任务状态、结果、失败信息与页面地址；本节点接收的远端任务也可以查询。',
   '- `dev_worker_peer_add`：用对方节点地址和互联口令发起节点关联；优先在节点配置页完成，不要复述口令。',
   '',
   '## 边界',
-  '- 源节点不会自动拆解任务；失败后根据结构化错误码建议用户补充描述或在会话中拆成多个独立任务。',
+  '- 源节点不会自动拆解任务；失败后根据结构化错误码建议用户补充描述或在会话中拆成多个独立任务。执行已开始后的失败只汇报原因，不会自动重新广播。',
   '- 节点配置中的 Git 仓库地址会随任务提供给执行节点。任务成功或失败以任务记录为准，不要假装已经完成验证、打包或部署。',
   '- 令牌、密码、Cookie 永远不要写进对话、Skill、报告或命令参数。',
 ].join('\n')
@@ -118,12 +119,19 @@ export async function apply(ctx, _config = {}) {
   await nodeService.saveConfigPatch({ enabled: true, host: appliedNodeConfig.host, port: appliedNodeConfig.port })
   nodeService.workflowGate = input => nodeConfiguration.admit(input)
   nodeService.selfCheckProvider = () => nodeConfiguration.selfCheckCompleted()
+  nodeService.policyProvider = () => nodeConfiguration.appliedPolicy()
+  nodeService.workflowPlanProvider = input => nodeConfiguration.planWorkflowForCaller(input)
+  nodeService.bindingValidator = plan => nodeConfiguration.revalidateWorkflowPlan(plan)
+  nodeService.autoCandidateProvider = ({ callerNodeId } = {}) => nodeConfiguration.autoInferenceCandidates({ callerNodeId })
   nodeService.workResourcesProvider = () => (nodeConfiguration.state.node.applied.resources || [])
     .filter(resource => resource.kind === 'git')
     .map(resource => ({ id: resource.id, name: resource.name, kind: resource.kind, locator: resource.locator }))
   const dwmWorkspace = createDwmWorkspaceManager(ctx, { logger, dshHome })
   void dwmWorkspace.ensure().catch(error => logger.warn?.(`[dsh-dev-worker-mesh] 初始化 DWMWorkspace 失败：${error?.message || error}`))
-  const localContextProvider = () => nodeConfiguration.localCapabilityContext()
+  const localContextProvider = options => {
+    const source = options && typeof options === 'object' ? options : {}
+    return nodeConfiguration.localCapabilityContext({ callerNodeId: source.callerNodeId || source.sourceNodeId || null, autoOnly: true })
+  }
   nodeService.fitAssessor = createDshFitAssessor(ctx, {
     logger,
     resolveModel: () => modelAccess.resolve(nodeConfiguration.state.node.applied.model),

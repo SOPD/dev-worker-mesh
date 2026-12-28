@@ -70,6 +70,35 @@ test('网页任务中心：旧任务类型、旧提交入口与旧反馈接口�
   assert.match(html, /dsh-dev-worker-mesh/)
   assert.match(html, /任务中心/)
   assert.match(html, /搜索任务号、标题或描述/)
+  assert.match(html, /id="task-target-node"/)
+  assert.match(html, /id="task-workflow-name"/)
+  assert.match(html, /<form id="task-form" class="setting-form" novalidate>/, '提交表单为设置行结构')
+  assert.equal(html.split('class="setting-row"').length - 1, 4, '四个设置行')
+  assert.match(html, /class="setting-line"/)
+  assert.match(html, /class="setting-title"/)
+  assert.match(html, /class="setting-control"/)
+  assert.match(html, /class="setting-hint">留空自行判断；填写仅该节点接取。/, '目标节点提示为必须语义')
+  assert.match(html, /class="setting-hint">留空自动匹配；填写仅同名工作流。/, '工作流名称提示为必须语义')
+  assert.match(html, /class="setting-hint">说明目标、背景与验收标准。/, '任务描述提示为必须语义')
+  assert.equal(html.includes('<details'), false, '卡片级说明按钮已删除')
+  assert.equal(html.includes('<select'), false, '状态筛选不再使用下拉框')
+  assert.match(html, /id="status-filter" class="status-tabs" role="group" aria-label="按状态筛选"/, '状态筛选保留容器 id 并改为 tabs')
+  assert.equal((html.match(/class="status-tab"/g) || []).length, 6, '六个状态 tab')
+  for (const status of ['all', 'active', 'needs_info', 'succeeded', 'failed', 'cancelled']) {
+    assert.match(html, new RegExp('data-status="' + status + '"'), '状态 tab 覆盖 ' + status)
+  }
+  assert.match(html, /data-status="all" aria-pressed="true"/, '默认选中全部')
+  assert.equal((html.match(/aria-pressed="false"/g) || []).length, 5, '其余 tab 未选中')
+  const leads = [...html.matchAll(/<p class="lead">([^<]*)<\/p>/g)].map(match => match[1])
+  assert.ok(leads.length >= 2, '登录与页头各保留一条 lead')
+  for (const lead of leads) {
+    assert.ok(lead.length <= 20, 'lead 为单行短句')
+    assert.equal(lead.includes('轻量适配'), false, '登录后不重复路由长说明')
+  }
+  assert.equal(html.includes('发布任务'), false, '动作统一为提交任务')
+  assert.equal(html.includes('任务标题'), false, '字段统一为任务名称')
+  assert.match(html, /通信未加密，仅限可信网络/, '页脚保留安全核心含义')
+  assert.equal(html.includes('隔离工作区'), false)
   assert.equal(html.includes('workflowId'), false)
   assert.equal(html.includes('name="workflow"'), false)
   assert.equal(html.includes('id="workflow"'), false)
@@ -90,6 +119,8 @@ test('网页任务中心：旧任务类型、旧提交入口与旧反馈接口�
   assert.match(appText, /origin === 'remote'/)
   assert.match(appText, /origin origin-remote/)
   assert.equal(appText.includes('workflowId'), false)
+  assert.match(appText, /task-target-node/)
+  assert.match(appText, /task-workflow-name/)
   assert.match(appText, /workflowMatched === true/)
   assert.match(appText, /workflowMatched === false/)
   assert.equal(appText.includes('/api/feedback'), false)
@@ -142,6 +173,11 @@ test('登录后网页任务中心可查看节点任务与详情并下载文件',
   const range = await fetch(h.base + detail.files[0].downloadPath, { headers: { ...headers, range: 'bytes=1-3' } })
   assert.equal(range.status, 206)
   assert.equal(await range.text(), 'bcd')
+
+  const needsInfo = await (await fetch(h.base + '/api/tasks?status=needs_info', { headers })).json()
+  assert.equal(needsInfo.ok, true)
+  assert.equal(needsInfo.total, 0)
+  assert.ok(Object.prototype.hasOwnProperty.call(needsInfo.counts.byStatus, 'needs_info'), '读模型计数包含需要补充')
 
   const legacy = await fetch(h.base + '/api/tasks/BF-20261223-002', { headers })
   assert.equal(legacy.status, 404)
@@ -198,7 +234,7 @@ test('任务中心服务：sync 启停、缺失口令和端口占用不假称运
   assert.match(status.error, /已被占用|启动失败/)
 })
 
-test('网页发布任务：未登录拒绝，登录后仅凭标题与描述创建网页来源通用任务', async t => {
+test('网页提交任务：未登录拒绝，登录后仅凭任务名称与描述创建网页来源通用任务', async t => {
   const h = await harness(t)
   const denied = await post(h.base, '/api/node-tasks', { title: '越权任务', description: '不应创建' })
   assert.equal(denied.response.status, 401)
@@ -301,6 +337,7 @@ class FakeNode {
     const visit = node => {
       for (const child of node.childNodes) {
         if (selector === '[data-task-id]' && child.getAttribute('data-task-id') !== null) found.push(child)
+        if (selector === '[data-status]' && child.getAttribute('data-status') !== null) found.push(child)
         visit(child)
       }
     }
@@ -321,8 +358,8 @@ const PAGE_IDS = [
   'connection-state', 'connection-text', 'global-message', 'refresh-button', 'search-input',
   'status-filter', 'result-count', 'workspace', 'list-pane', 'list-error', 'task-list', 'list-empty',
   'list-empty-text', 'detail-pane', 'detail-placeholder', 'detail-content', 'open-composer',
-  'task-composer', 'task-form', 'task-title', 'task-description', 'composer-error',
-  'submit-task', 'cancel-task',
+  'task-composer', 'task-form', 'task-title', 'task-description', 'task-target-node', 'task-workflow-name',
+  'composer-error', 'submit-task', 'cancel-task',
 ]
 const INITIAL_HIDDEN_IDS = [
   'login-view', 'app-view', 'global-message', 'list-error', 'list-empty', 'detail-content',
@@ -331,9 +368,8 @@ const INITIAL_HIDDEN_IDS = [
 
 function pageElement(id, document) {
   const tag = ['login-form', 'task-form'].includes(id) ? 'form'
-    : ['passphrase', 'search-input', 'task-title'].includes(id) ? 'input'
+    : ['passphrase', 'search-input', 'task-title', 'task-target-node', 'task-workflow-name'].includes(id) ? 'input'
     : id === 'task-description' ? 'textarea'
-    : id === 'status-filter' ? 'select'
     : ['login-button', 'refresh-button', 'open-composer', 'submit-task', 'cancel-task'].includes(id) ? 'button'
     : id.endsWith('-view') || id === 'task-composer' ? 'section'
     : id.includes('error') || id === 'result-count' ? 'p'
@@ -359,7 +395,14 @@ async function settle() {
 
 function fire(node, type, extra = {}) {
   const event = { preventDefault() {}, target: node, ...extra }
-  return Promise.all((node.listeners.get(type) || []).map(listener => listener(event)))
+  const chain = []
+  let current = node
+  while (current) { chain.push(current); current = current.parentNode }
+  const pending = []
+  for (const current of chain) {
+    for (const listener of current.listeners.get(type) || []) pending.push(listener(event))
+  }
+  return Promise.all(pending)
 }
 
 function findByClass(node, className) {
@@ -389,8 +432,9 @@ async function loadTaskCenter(fetchImpl) {
   document.createDocumentFragment = () => new FakeFragment(document)
   const taskTitle = elements.get('task-title')
   const taskDescription = elements.get('task-description')
-  elements.get('status-filter').value = 'all'
-  elements.get('task-form').reset = () => { taskTitle.value = ''; taskDescription.value = '' }
+  const taskTargetNode = elements.get('task-target-node')
+  const taskWorkflowName = elements.get('task-workflow-name')
+  elements.get('task-form').reset = () => { taskTitle.value = ''; taskDescription.value = ''; taskTargetNode.value = ''; taskWorkflowName.value = '' }
   const location = { pathname: '/', search: '' }
   const intervals = []
   const window = {
@@ -419,7 +463,7 @@ async function loadTaskCenter(fetchImpl) {
   return { elements, document, window, calls, intervals, location }
 }
 
-test('网页任务中心脚本：展开发布表单，以标题和描述发布后清空、刷新并选中新任务', async () => {
+test('网页任务中心脚本：展开发布表单，以任务名称和描述提交后清空、刷新并选中新任务', async () => {
   const taskId = '11111111-1111-4111-8111-111111111111'
   const now = '2026-12-24T08:00:00.000Z'
   let tasks = []
@@ -467,9 +511,9 @@ test('网页任务中心脚本：展开发布表单，以标题和描述发布�
   assert.equal(description.value, '')
   assert.equal(composerError.hidden, true)
   assert.equal(submitButton.disabled, false)
-  assert.equal(submitButton.textContent, '发布任务')
+  assert.equal(submitButton.textContent, '提交任务')
   assert.equal(elements.get('global-message').hidden, false)
-  assert.match(elements.get('global-message').textContent, /任务已发布/)
+  assert.match(elements.get('global-message').textContent, /任务已提交/)
   assert.equal(page.location.pathname, '/tasks/' + taskId)
   assert.match(findByClass(elements.get('task-list'), 'task-card').className, /selected/)
   assert.equal(findByClass(elements.get('detail-content'), 'detail-title').textContent, '网页发布新任务')
@@ -478,7 +522,7 @@ test('网页任务中心脚本：展开发布表单，以标题和描述发布�
   assert.ok(page.calls.some(call => call.path === '/api/tasks/' + taskId))
 })
 
-test('网页任务中心脚本：空白校验、发布失败保留输入，登录失效回到登录', async () => {
+test('网页任务中心脚本：空白校验、提交失败保留输入，登录失效回到登录', async () => {
   const now = '2026-12-24T08:00:00.000Z'
   const existing = { id: '22222222-2222-4222-8222-222222222222', type: 'node', typeLabel: '通用任务', title: '已有任务', status: 'succeeded', statusLabel: '已完成', statusGroup: 'succeeded', statusTone: 'ok', origin: 'local', sourceLabel: '网页', summary: '完成', createdAt: now, updatedAt: now, fileCount: 0 }
   let publishMode = 'none'
@@ -509,7 +553,7 @@ test('网页任务中心脚本：空白校验、发布失败保留输入，登�
   await fire(form, 'submit')
   assert.equal(publishAttempts, 0)
   assert.equal(composerError.hidden, false)
-  assert.equal(composerError.textContent, '请输入任务标题')
+  assert.equal(composerError.textContent, '请输入任务名称')
   assert.equal(document.activeElement, title)
   title.value = '保留标题'
   description.value = '   '
@@ -524,20 +568,20 @@ test('网页任务中心脚本：空白校验、发布失败保留输入，登�
   assert.equal(publishAttempts, 1)
   assert.equal(composer.hidden, false)
   assert.equal(composerError.hidden, false)
-  assert.match(composerError.textContent, /^发布失败：无法连接服务/)
+  assert.match(composerError.textContent, /^提交失败：无法连接服务/)
   assert.equal(title.value, '保留标题')
   assert.equal(description.value, '保留描述')
   assert.equal(title.disabled, false)
   assert.equal(description.disabled, false)
   assert.equal(submitButton.disabled, false)
-  assert.equal(submitButton.textContent, '发布任务')
+  assert.equal(submitButton.textContent, '提交任务')
   assert.equal(elements.get('connection-state').className, 'connection offline')
   assert.equal(elements.get('connection-text').textContent, '连接中断')
 
   publishMode = 'server'
   await fire(form, 'submit')
   assert.equal(publishAttempts, 2)
-  assert.equal(composerError.textContent, '发布失败：执行节点暂不可用')
+  assert.equal(composerError.textContent, '提交失败：执行节点暂不可用')
   assert.equal(title.value, '保留标题')
   assert.equal(description.value, '保留描述')
   assert.equal(submitButton.disabled, false)
@@ -557,7 +601,7 @@ test('网页任务中心脚本：空白校验、发布失败保留输入，登�
   assert.equal(description.disabled, false)
   assert.equal(submitButton.disabled, false)
   assert.equal(elements.get('open-composer').disabled, false)
-  assert.equal(submitButton.textContent, '发布任务')
+  assert.equal(submitButton.textContent, '提交任务')
 })
 
 test('网页任务中心脚本：三秒轮询刷新列表时保留正在填写的发布内容', async () => {
@@ -611,6 +655,7 @@ test('网页任务中心布局：桌面双列独立滚动占满视口，窄屏�
   assert.ok(appView, '#app-view 必须成为弹性容器')
   assert.match(appView, /flex:1/)
   assert.match(appView, /min-height:0/)
+  assert.match(appView, /overflow-y:auto/, '表单展开导致内容超高时由应用区滚动，页脚不遮挡内容')
   const workspace = rule('.workspace')
   assert.ok(workspace, 'workspace 规则必须存在')
   assert.match(workspace, /align-items:stretch/)
@@ -746,4 +791,114 @@ test('网页任务中心脚本：任务卡片与详情按 true/false/null 渲染
   assert.equal(findByClass(legacyDetail, 'workflow-unmatched'), null)
   assert.equal(textOf(findByClass(legacyDetail, 'key-values')).includes('工作流匹配'), false)
   assert.equal(textOf(legacyDetail).includes('undefined'), false)
+})
+
+test('网页任务中心脚本：可选目标节点与工作流名称留空不提交、填写时随发布提交并去除空白，详情展示读模型新字段', async () => {
+  const now = '2026-12-26T08:00:00.000Z'
+  const taskId = '55555555-5555-4555-8555-555555555555'
+  const nodeId = '66666666-6666-4666-8666-666666666666'
+  let posted = null
+  const detail = { id: taskId, type: 'node', typeLabel: '通用任务', title: '指定任务', status: 'running', statusLabel: '执行中', statusGroup: 'active', statusTone: 'info', origin: 'local', sourceLabel: '网页', summary: '', createdAt: now, updatedAt: now, fileCount: 0, selfChecked: false, mode: 'local', executionLabel: '本机执行', files: [], result: { summary: '' }, targetNodeId: nodeId, requestedWorkflowName: '发布流程', selectedWorkflow: { nodeId, workflowId: 'wf-1', workflowName: '发布流程', revision: 2, selectedBy: 'source' } }
+  const page = await loadTaskCenter(call => {
+    const pathname = new URL(call.path, 'http://localhost').pathname
+    if (pathname === '/api/status') return jsonResponse(200, { authenticated: true })
+    if (pathname === '/api/tasks' && call.method === 'GET') return jsonResponse(200, { ok: true, tasks: [detail], total: 1, counts: { total: 1, byStatus: {} }, offset: 0, limit: 200 })
+    if (pathname === '/api/node-tasks' && call.method === 'POST') {
+      posted = JSON.parse(call.body)
+      return jsonResponse(201, { ok: true, task: { taskId, title: posted.title, description: posted.description, status: 'running', trigger: { kind: 'web' } } })
+    }
+    if (pathname === '/api/tasks/' + taskId) return jsonResponse(200, { ok: true, task: detail })
+    return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: '未找到页面' } })
+  })
+  const { elements } = page
+  await fire(elements.get('open-composer'), 'click')
+  elements.get('task-title').value = '指定任务'
+  elements.get('task-description').value = '验证可选高级字段。'
+  await fire(elements.get('task-form'), 'submit')
+  await settle()
+  assert.deepEqual(posted, { title: '指定任务', description: '验证可选高级字段。' }, '可选字段留空时不进入发布载荷，基本提交不受影响')
+
+  await fire(elements.get('open-composer'), 'click')
+  elements.get('task-title').value = '指定任务'
+  elements.get('task-description').value = '验证可选高级字段。'
+  elements.get('task-target-node').value = '  ' + nodeId + '  '
+  elements.get('task-workflow-name').value = ' 发布流程 '
+  await fire(elements.get('task-form'), 'submit')
+  await settle()
+  assert.deepEqual(posted, { title: '指定任务', description: '验证可选高级字段。', targetNodeId: nodeId, workflowName: '发布流程' }, '填写时提交并去除首尾空白')
+
+  const info = textOf(findByClass(elements.get('detail-content'), 'key-values'))
+  assert.match(info, /目标节点/)
+  assert.ok(info.includes(nodeId), '详情展示目标节点')
+  assert.match(info, /要求的工作流发布流程/, '详情要求的工作流名称')
+  assert.match(info, /绑定的工作流发布流程 · 修订 2 · 执行节点 /, '详情绑定工作流含名称、修订与执行节点')
+})
+
+test('网页任务中心脚本：状态 tabs 点击切换筛选、同步 aria-pressed 并随列表请求提交', async () => {
+  const page = await loadTaskCenter(call => {
+    const pathname = new URL(call.path, 'http://localhost').pathname
+    if (pathname === '/api/status') return jsonResponse(200, { authenticated: true })
+    if (pathname === '/api/tasks' && call.method === 'GET') return jsonResponse(200, { ok: true, tasks: [], total: 0, counts: { total: 0, byStatus: {} }, offset: 0, limit: 200 })
+    return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: '未找到页面' } })
+  })
+  const { elements, document } = page
+  const filter = elements.get('status-filter')
+  const makeTab = (status, pressed) => {
+    const tab = new FakeNode('button', document)
+    tab.setAttribute('data-status', status)
+    tab.setAttribute('aria-pressed', pressed ? 'true' : 'false')
+    filter.appendChild(tab)
+    return tab
+  }
+  const allTab = makeTab('all', true)
+  const needsInfoTab = makeTab('needs_info', false)
+  await fire(needsInfoTab, 'click')
+  await settle()
+  assert.ok(page.calls.some(call => call.method === 'GET' && call.path.includes('status=needs_info')), '需要补充筛选进入列表请求')
+  assert.equal(needsInfoTab.getAttribute('aria-pressed'), 'true', '点击后 aria-pressed 同步为选中')
+  assert.equal(allTab.getAttribute('aria-pressed'), 'false', '原选中 tab 取消 aria-pressed')
+  await fire(allTab, 'click')
+  await settle()
+  assert.equal(allTab.getAttribute('aria-pressed'), 'true', '切回全部恢复选中')
+  assert.equal(needsInfoTab.getAttribute('aria-pressed'), 'false')
+  const listCalls = page.calls.filter(call => call.method === 'GET' && call.path.startsWith('/api/tasks?'))
+  assert.equal(listCalls[listCalls.length - 1].path.includes('status='), false, '全部状态不携带 status 查询参数')
+})
+
+test('网页任务中心布局：设置行左标题右控件、底部单行 hint、状态 tabs 且窄屏单列', async () => {
+  const html = await readFile(new URL('../lib/web/task-center.html', import.meta.url), 'utf8')
+  const css = await readFile(new URL('../lib/web/task-center.css', import.meta.url), 'utf8')
+  const rule = selector => {
+    const match = new RegExp('(?:^|\\n)' + selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\{([^}]*)\\}').exec(css)
+    return match ? match[1] : null
+  }
+  assert.match(html, /id="composer-title">提交新任务</)
+  assert.match(html, /<form id="task-form" class="setting-form" novalidate>/)
+  assert.ok(rule('.setting-row'), 'setting-row 规则必须存在')
+  const line = rule('.setting-line')
+  assert.ok(line, 'setting-line 规则必须存在')
+  assert.match(line, /display:flex/, '宽度够时左标题右控件')
+  assert.match(rule('.setting-title'), /flex:0 0 112px/, '标题列定宽')
+  assert.ok(rule('.setting-control'), 'setting-control 规则必须存在')
+  const hint = rule('.setting-hint')
+  assert.ok(hint, 'setting-hint 规则必须存在')
+  assert.match(hint, /white-space:nowrap/, 'hint 视觉单行')
+  assert.match(hint, /text-overflow:ellipsis/, '溢出省略')
+  assert.match(rule('.form-actions'), /justify-content:flex-end/, '按钮在表单底部右侧')
+  assert.equal(css.includes('.help-details'), false, '说明按钮样式已清理')
+  assert.equal(/(?:^|[,~\s])select(?:[,~\s{[.:#])/m.test(css), false, '下拉框选择器样式已清理')
+  assert.match(css, /@media \(max-width:900px\)\{[\s\S]*?\.setting-line\{flex-direction:column/, '窄屏设置行变单列')
+  assert.match(css, /@media \(max-width:900px\)\{[\s\S]*?\.setting-title\{flex:none;margin:0\}[\s\S]*?\.setting-control\{flex:none;width:100%\}/, '窄屏标题与控件不被 flex-basis 挤压或撑高')
+  assert.ok(rule('.status-tabs'), '状态 tabs 容器样式必须存在')
+  assert.ok(rule('.status-tab'), '状态 tab 样式必须存在')
+  assert.match(rule('.status-tab[aria-pressed="true"]'), /background/, '选中 tab 有可见态')
+  assert.equal((html.match(/<button type="button" class="status-tab"/g) || []).length, 6, '六个状态 tab 按钮')
+  const labels = [...html.matchAll(/<label[^>]*>([^<]*)<\/label>/g)].map(match => match[1].trim()).filter(Boolean)
+  for (const label of labels) assert.ok([...label].length <= 10, `设置标签不超过 10 字：${label}`)
+  assert.equal(labels.some(label => label.includes('（可选）')), false, '可选性由占位与 hint 说明，标签保持短词')
+  const fieldHints = [...html.matchAll(/<p class="setting-hint">([^<]*)<\/p>/g)].map(match => match[1].trim())
+  assert.equal(fieldHints.length, 4, '每个设置行一条 hint')
+  for (const hint of fieldHints) assert.ok([...hint].length <= 18, `设置描述保持单行短句：${hint}`)
+  assert.equal(html.includes('onclick'), false)
+  assert.equal(html.includes(' style="'), false, '不新增内联样式')
 })

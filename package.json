@@ -1,6 +1,6 @@
 {
   "name": "dsh-dev-worker-mesh",
-  "version": "0.0.2",
+  "version": "0.0.5",
   "private": true,
   "description": "dev-worker-mesh 的 DSH 插件：多节点任务分发——提交任务只需标题和描述，节点先做轻量本机适配推断，本机适合且有匹配工作流时在隔离工作区执行，否则按路由历史向已关联节点广播邀请；任务结果默认提交到源节点该任务的任务文件夹。",
   "type": "module",

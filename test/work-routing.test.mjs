@@ -82,7 +82,9 @@ test('本机做不了时自动转发；接收节点任务中心可见并回传�
   const b = await startNode(t, 'linux')
   a.node.workResourcesProvider = () => [{ id: 'repo-1', name: '风控仓库', kind: 'git', locator: 'http://git.example/risk.git' }]
   b.node.workResourcesProvider = () => [{ id: 'repo-2', name: 'Linux 本地镜像', kind: 'git', locator: 'http://git.example/linux-mirror.git' }]
-  a.node.workRunner = async () => { throw cannotHandle('源节点没有 Linux 打包环境') }
+  a.node.fitAssessor = async () => ({ verdict: 'forward', workflowMatched: false, reason: '源节点没有 Linux 打包环境' })
+  let sourceCalls = 0
+  a.node.workRunner = async () => { sourceCalls++; return { summary: '源节点不应执行', artifacts: [] } }
   let received = null
   b.node.workRunner = async work => {
     received = work
@@ -99,6 +101,7 @@ test('本机做不了时自动转发；接收节点任务中心可见并回传�
   assert.equal(task.mode, 'network')
   assert.equal(task.result.summary, 'Linux 客户端打包完成')
   assert.equal(task.attempt.grantedNodeId, b.node.nodeId)
+  assert.equal(sourceCalls, 0, '运行前判定转发后源节点不得再本机执行')
   assert.equal(received.title, '打包 Linux 版风控客户端')
   assert.deepEqual(received.resources.map(item => item.locator), ['http://git.example/risk.git', 'http://git.example/linux-mirror.git'])
   const artifact = task.files.find(file => file.role === 'output')
@@ -147,13 +150,16 @@ test('本机做不了时自动转发；接收节点任务中心可见并回传�
 test('执行节点自检完成时源任务、远端副本与任务中心均记录自检状态', async t => {
   const a = await startNode(t, 'selfcheck-a')
   const b = await startNode(t, 'selfcheck-b')
-  a.node.workRunner = async () => { throw cannotHandle() }
+  a.node.fitAssessor = async () => ({ verdict: 'forward', workflowMatched: false })
+  let sourceCalls = 0
+  a.node.workRunner = async () => { sourceCalls++; return { summary: '源节点不应执行', artifacts: [] } }
   b.node.workRunner = async () => ({ summary: '远端自检完成', artifacts: [] })
   b.node.selfCheckProvider = () => true
   await a.node.addPeer(b.base, b.linkToken)
   const created = await a.node.createTask({ title: '自检任务', description: '远端执行并记录自检状态' })
   const task = await a.node.waitForTask(created.taskId, { timeoutMs: 10000 })
   assert.equal(task.status, 'succeeded')
+  assert.equal(sourceCalls, 0)
   assert.equal(task.selfChecked, true)
   assert.equal(task.attempt.candidateSelfChecked, true)
   const receivedView = (await b.node.listTasks()).find(item => item.taskId === task.taskId)
@@ -180,13 +186,15 @@ test('本机可以完成时不向节点广播，也不产生远端任务', async
   assert.equal((await b.node.listTasks()).some(item => item.taskId === task.taskId), false)
 })
 
-test('本机失败且没有候选接单时保持失败，不伪造成功', async t => {
+test('执行已开始后的失败只回报，不自动转发也不伪造成功', async t => {
   const a = await startNode(t, 'alone')
   a.node.workRunner = async () => { throw cannotHandle() }
   const created = await a.node.createTask({ title: '孤立打包', description: '打包 Linux 版客户端' })
   const task = await a.node.waitForTask(created.taskId, { timeoutMs: 5000 })
   assert.equal(task.status, 'failed')
-  assert.equal(task.error.code, 'NO_CANDIDATE_CONNECTED')
+  assert.equal(task.error.code, 'WORK_CANNOT_HANDLE')
+  assert.equal(task.mode, 'local')
+  assert.equal(task.attempt, null)
   assert.equal(task.result, null)
 })
 
@@ -213,12 +221,15 @@ test('flow 随任务 work 快照保存并原样转发给执行节点', async t =
   const flow = { name: '根节点', task: '根任务', outcomes: [{ label: '完成', next: null, newSession: false }] }
   const received = []
   a.node.workflowGate = async () => ({ workflow: 'work', flow })
-  a.node.workRunner = async () => { throw cannotHandle('源节点无法执行该节点树任务') }
+  a.node.fitAssessor = async () => ({ verdict: 'forward', workflowMatched: false })
+  let sourceCalls = 0
+  a.node.workRunner = async () => { sourceCalls++; return { summary: '源节点不应执行', artifacts: [] } }
   b.node.workRunner = async work => { received.push(work); return { summary: '远端流程完成', artifacts: [] } }
   await a.node.addPeer(b.base, b.linkToken)
   const created = await a.node.createTask({ title: '流程任务', description: '按节点树执行', workflow: 'configured-workflow' })
   const task = await a.node.waitForTask(created.taskId, { timeoutMs: 20000 })
   assert.equal(task.status, 'succeeded')
+  assert.equal(sourceCalls, 0)
   assert.equal(task.mode, 'network')
   assert.equal(task.result?.summary, '远端流程完成', JSON.stringify(task.error))
   assert.equal(received.length, 1)
