@@ -36,6 +36,7 @@ dev-worker-mesh 是运行在 DSH 中的多节点任务插件：提交任务只�
 - **两个时间**：`taskDeadlineMs` 是任务从 `createdAt` 起的生命周期，创建时固化为 `spec.expiresAt`，默认 2 小时；`selectionMs` 是遴选窗口，默认 30 秒，可按节点配置或任务覆盖。派发时 `selectionDeadline = min(派发时刻 + selectionMs, expiresAt)`。
 - **遴选**：`selectionDeadline` 之前到达的 accept 全部排队，不提前授予；到点有候选时按 `selfChecked=true` 优先、否则最早到达唯一授予，其余返回 409；到点没有候选则继续等待。超过遴选时间后，第一个到达的有效 accept 立即获授，其后到达的拒绝。到 `expiresAt` 仍未授予则废弃等待并返回 `NO_CANDIDATE_CONNECTED`；广播目标集合为空时立即失败（目标存在但缺少出站凭据或发送失败只记录警告）。
 - **统一过期**：offer 临时凭据、授予后的 attempt 凭据、offer 接受窗口与执行截止全部使用同一 `expiresAt`；到达或超过该时间，邀请被丢弃、凭据失效、排队候选被拒绝、已授予任务以 `EXECUTION_TIMEOUT` 失败。只有一个日期来源，不再有 offerTtl、遴选窗口另行过期或跳数截断配置。
+- **广播结果与重启恢复**：广播完成后每个目标的派发结果（是否送达、接受、转发与原因或错误码，不含任何凭据）写入当前 attempt 的 `dispatchResults`，与诊断性拒绝的 `diagnosticRejections` 一起可在任务视图读取；节点服务重启后按持久化的 `selectionDeadline` 与 `expiresAt` 重建遴选/过期/执行定时器，无法恢复的非终态任务与中断中的远端执行任务以 `NODE_RESTARTED` 失败。
 - 内置 `probe`（不调用 AI/命令，直接返回文本）与 `file-echo`（文件上传下载闭环）仅作节点连通性/文件验证，不参与适配推断，也不是普通任务前置。
 - 源节点不自动拆解任务；授予后失败不自动重试，返回结构化错误码（如 `NO_CANDIDATE_CONNECTED`、`FIT_ASSESSMENT_FAILED`、`EXECUTION_TIMEOUT`、`WORK_POLICY_REVOKED`、`WORKFLOW_BINDING_INVALID`）。
 
@@ -54,7 +55,7 @@ dev-worker-mesh 是运行在 DSH 中的多节点任务插件：提交任务只�
 - `expiresAt` 到达后，邀请、offer 凭据、排队接受与授予尝试全部失效；有效期内无候选接受时以 `NO_CANDIDATE_CONNECTED` 失败。
 - `selfChecked` 自报只是偏好信息，不是源节点对候选的远端验证，不改变鉴权与信任边界。
 
-**诊断性拒绝**：节点不能接受邀请且没有允许的转发动作时（如允许转发与允许执行都关闭、或目标就是本节点而本机不能执行），向源节点发送诊断性拒绝；源节点只记录日志，不写任务状态。
+**诊断性拒绝**：节点不能接受邀请且没有允许的转发动作时（如允许转发与允许执行都关闭、或目标就是本节点而本机不能执行），向源节点发送诊断性拒绝；源节点记录日志并把拒绝写入当前 attempt 的 `diagnosticRejections`，不改变任务状态。
 
 **执行与提交结果**：授予后源节点向获授节点签发 attempt 凭据，覆盖输入下载、产物上传与结果提交，任务终态或 `expiresAt` 后失效。结果摘要与结果文件默认且只提交到源节点该任务的任务文件夹（`tasks/<任务ID>/output/`），不经过中间节点；执行节点把任务写入本机 `remote/<源节点ID>/<任务ID>/` 并出现在其任务中心，并记录自己本地的 `selectedWorkflow` 绑定。通用 work 候选若被授予，执行前已在自己的本机做过相应判断（名称绑定或工作模式推断）并回报匹配结果。
 
