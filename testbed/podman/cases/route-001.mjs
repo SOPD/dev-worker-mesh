@@ -5,8 +5,8 @@ export default {
   category: 'route',
   suites: ['smoke', 'regression', 'full'],
   requirements: ['REQ-ROUTE-01'],
-  purpose: '验证任务由源节点固定广播到全部关联节点，沿路由历史转发到达唯一候选，候选直连源节点接受并回传，源节点形成动态 peer。',
-  preconditions: ['chain3：a-b、b-c 双向关联；仅 c 接受 probe；b 不接受 probe 并沿路由历史转发。'],
+  purpose: '验证任务由源节点固定广播到全部关联节点，经传播过滤器转发到达唯一候选，候选直连源节点接受并回传，源节点形成动态 peer。',
+  preconditions: ['chain3：a-b、b-c 双向关联；仅 c 接受 probe；b 不接受 probe 并按传播过滤器转发。'],
   steps: [
     'a 创建 mode=network 的 probe 任务，指定 probeReply，任务总寿命 taskDeadlineMs=20s；a 的节点级遴选窗口 selectionMs=300ms。',
     '等待任务终态并核对结果。',

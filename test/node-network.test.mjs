@@ -8,6 +8,7 @@ import { randomUUID, randomBytes } from 'node:crypto'
 import { NodeService, DEFAULT_CONFIG, computeBroadcastTargets } from '../lib/node-service.mjs'
 import { NodeRequestRouter, nodeRequestErrorResponse } from '../lib/node-http.mjs'
 import { LINK_TOKEN_REF } from '../lib/node-configuration.mjs'
+import { createSeenNodes, hasSeenNode, normalizeSeenNodes } from '../lib/propagation-filter.mjs'
 
 async function exists(path) {
   try { await access(path); return true } catch { return false }
@@ -127,8 +128,11 @@ test('多跳探针直连回源，动态节点持久化并可重连', async t => 
   const forwarded = b.traffic.filter(entry => entry.method === 'POST' && entry.url.includes('/api/node/v1/offers'))
   assert.equal(forwarded.length, 1)
   const wrapper = JSON.parse(forwarded[0].body)
-  assert.deepEqual(wrapper.routeHistory, [a.node.nodeId, b.node.nodeId])
-  assert.equal(wrapper.offer.protocolVersion, 4)
+  assert.equal(wrapper.offer.protocolVersion, 5)
+  const seenNodes = normalizeSeenNodes(wrapper.seenNodes)
+  assert.equal(seenNodes.kind, 'ids')
+  for (const node of [a, b, c]) assert.equal(hasSeenNode(seenNodes, node.node.nodeId), true)
+  assert.equal(wrapper.routeHistory, undefined)
   assert.equal((await b.node.listTasks()).length, 0)
   assert.equal(b.node.getTask(created.taskId), null)
   const restarted = new NodeService({ rootDir: b.node.rootDir, secretStore: b.secrets, logger: { info() {}, warn() {} } })
@@ -138,7 +142,7 @@ test('多跳探针直连回源，动态节点持久化并可重连', async t => 
   await restarted.dispose()
 })
 
-test('路由历史阻止重复邀请，跨链接不会回到已访问节点', async t => {
+test('传播过滤器阻止重复邀请，已覆盖节点不再收到邀请', async t => {
   const a = await startNode(t, 'hist-a', { acceptWorkflows: [], recordTraffic: true })
   const b = await startNode(t, 'hist-b', { acceptWorkflows: [], recordTraffic: true })
   const c = await startNode(t, 'hist-c', { acceptWorkflows: [], recordTraffic: true })
@@ -148,7 +152,7 @@ test('路由历史阻止重复邀请，跨链接不会回到已访问节点', as
   await connectAll(t, c, d)
   await connectAll(t, a, d)
   const nodes = [a, b, c, d]
-  const created = await a.node.createTask({ title: '环路防护', description: '验证路由历史', workflow: 'probe', mode: 'network', probeReply: '环路', selectionMs: 300 })
+  const created = await a.node.createTask({ title: '环路防护', description: '验证传播过滤器', workflow: 'probe', mode: 'network', probeReply: '环路', selectionMs: 300 })
   const task = await a.node.waitForTask(created.taskId, { timeoutMs: 8000 })
   assert.equal(task.status, 'succeeded', JSON.stringify(task.error))
   assert.equal(task.attempt.grantedNodeId, d.node.nodeId)
@@ -158,17 +162,55 @@ test('路由历史阻止重复邀请，跨链接不会回到已访问节点', as
       const parsed = JSON.parse(entry.body)
       const destination = Object.values(nodes).find(candidate => candidate.base === new URL(entry.url).origin)
       assert.ok(destination, '邀请目的地必须是已关联节点')
-      assert.equal(parsed.routeHistory.includes(destination.node.nodeId), false, '邀请不得发给路由历史中的节点')
+      assert.equal(hasSeenNode(normalizeSeenNodes(parsed.seenNodes), destination.node.nodeId), true, '发送前必须把直接收件节点加入传播过滤器')
       assert.notEqual(entry.url, a.base + '/api/node/v1/offers', '邀请不得回到源节点')
     }
   }
   const outgoing = node => node.traffic.filter(entry => entry.method === 'POST' && entry.url.includes('/api/node/v1/offers'))
   assert.equal(outgoing(a).length, 2)
   assert.equal(outgoing(b).length, 1)
-  assert.equal(outgoing(c).length, 1)
+  assert.equal(outgoing(c).length, 0)
   assert.equal(outgoing(d).length, 0)
   const bForward = JSON.parse(outgoing(b)[0].body)
-  assert.deepEqual(bForward.routeHistory, [a.node.nodeId, b.node.nodeId])
+  for (const node of nodes) assert.equal(hasSeenNode(normalizeSeenNodes(bForward.seenNodes), node.node.nodeId), true)
+})
+
+test('两个分支并发到达共同邻居时只处理一次', async t => {
+  const a = await startNode(t, 'diamond-a', { acceptWorkflows: [], recordTraffic: true })
+  const b = await startNode(t, 'diamond-b', { acceptWorkflows: [], recordTraffic: true })
+  const c = await startNode(t, 'diamond-c', { acceptWorkflows: [], recordTraffic: true })
+  const d = await startNode(t, 'diamond-d', { acceptWorkflows: ['probe'], recordTraffic: true })
+  await connectAll(t, a, b)
+  await connectAll(t, a, c)
+  await connectAll(t, b, d)
+  await connectAll(t, c, d)
+  const created = await a.node.createTask({ title: '分支汇聚', description: '验证并发重复到达', workflow: 'probe', mode: 'network', probeReply: '汇聚', selectionMs: 300 })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 8000 })
+  assert.equal(task.status, 'succeeded', JSON.stringify(task.error))
+  assert.equal(task.attempt.grantedNodeId, d.node.nodeId)
+  const offersToD = [b, c].filter(node => node.traffic.some(entry => entry.url === d.base + '/api/node/v1/offers'))
+  assert.equal(offersToD.length, 2, '并发分支仍各自发送一次，随消息携带的过滤器无法预知另一分支')
+  assert.equal(d.node.seenOffers.size, 1)
+})
+
+test('缺少出站凭据的目标不进入传播过滤器，其他分支仍可投递', async t => {
+  const a = await startNode(t, 'missing-a', { acceptWorkflows: [], recordTraffic: true })
+  const b = await startNode(t, 'missing-b', { acceptWorkflows: [] })
+  const c = await startNode(t, 'missing-c', { acceptWorkflows: ['probe'] })
+  await connectAll(t, a, b)
+  await connectAll(t, a, c)
+  await connectAll(t, b, c)
+  const credentialFor = a.node.getOutboundCredential.bind(a.node)
+  a.node.getOutboundCredential = async nodeId => nodeId === c.node.nodeId ? undefined : credentialFor(nodeId)
+  const created = await a.node.createTask({ title: '凭据缺口', description: '验证未声明目标可被其他分支补上', workflow: 'probe', mode: 'network', probeReply: '凭据', selectionMs: 300 })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 8000 })
+  assert.equal(task.status, 'succeeded', JSON.stringify(task.error))
+  assert.equal(task.attempt.grantedNodeId, c.node.nodeId)
+  const sentToB = a.traffic.find(entry => entry.url === b.base + '/api/node/v1/offers')
+  const seenNodes = normalizeSeenNodes(JSON.parse(sentToB.body).seenNodes)
+  assert.equal(hasSeenNode(seenNodes, a.node.nodeId), true)
+  assert.equal(hasSeenNode(seenNodes, b.node.nodeId), true)
+  assert.equal(hasSeenNode(seenNodes, c.node.nodeId), false)
 })
 
 test('多个候选同时接受时源节点只授予一个', async t => {
@@ -232,13 +274,13 @@ test('已过期邀请被节点直接丢弃且不继续转发', async t => {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...authorized(peerCredential) },
     body: JSON.stringify({
-      routeHistory: [a.node.nodeId],
+      seenNodes: createSeenNodes([a.node.nodeId, b.node.nodeId]),
       offer: {
-        protocolVersion: 4,
+        protocolVersion: 5,
         offerId: randomUUID(),
         taskId: randomUUID(),
         attemptId: randomUUID(),
-        source: { nodeId: a.node.nodeId, baseUrl: a.base, protocolVersion: 4 },
+        source: { nodeId: a.node.nodeId, baseUrl: a.base, protocolVersion: 5 },
         title: '过期任务', description: '不应执行', workflow: 'probe', probeReply: '不应返回',
         sourceAssessment: { summary: 'test' }, files: [],
         createdAt: new Date(Date.now() - 5000).toISOString(),
@@ -253,7 +295,7 @@ test('已过期邀请被节点直接丢弃且不继续转发', async t => {
   assert.equal(result.forwarded, false)
 })
 
-test('路由历史校验与邀请去重的直接检查', async t => {
+test('传播过滤器校验与邀请去重的直接检查', async t => {
   const a = await startNode(t, 'route-a', { acceptWorkflows: [] })
   const b = await startNode(t, 'route-b', { acceptWorkflows: ['probe'] })
   await connectAll(t, a, b)
@@ -262,16 +304,20 @@ test('路由历史校验与邀请去重的直接检查', async t => {
     const response = await fetch(b.base + '/api/node/v1/offers', { method: 'POST', headers: { 'content-type': 'application/json', ...authorized(peerCredential) }, body: JSON.stringify(wrapper) })
     return { status: response.status, body: await response.json() }
   }
-  const inHistory = await postOffer({ routeHistory: [b.node.nodeId, a.node.nodeId], offer: { protocolVersion: 4, offerId: randomUUID(), taskId: randomUUID(), attemptId: randomUUID(), expiresAt: new Date(Date.now() + 60000).toISOString() } })
-  assert.equal(inHistory.status, 200)
-  assert.equal(inHistory.body.reason, 'IN_ROUTE_HISTORY')
-  const emptyHistory = await postOffer({ routeHistory: [], offer: { protocolVersion: 4, offerId: randomUUID(), taskId: randomUUID(), attemptId: randomUUID(), expiresAt: new Date(Date.now() + 60000).toISOString() } })
-  assert.equal(emptyHistory.status, 400)
-  assert.equal(emptyHistory.body.error.code, 'OFFER_ROUTE_INVALID')
-  const mismatched = await postOffer({ routeHistory: [randomUUID()], offer: { protocolVersion: 4, offerId: randomUUID(), taskId: randomUUID(), attemptId: randomUUID(), expiresAt: new Date(Date.now() + 60000).toISOString() } })
-  assert.equal(mismatched.status, 400)
-  assert.equal(mismatched.body.error.code, 'OFFER_ROUTE_INVALID')
-  const duplicateOffer = { routeHistory: [a.node.nodeId], offer: { protocolVersion: 4, offerId: randomUUID(), taskId: randomUUID(), attemptId: randomUUID(), source: { nodeId: a.node.nodeId, baseUrl: a.base, protocolVersion: 4 }, title: '重复', description: '去重', workflow: 'probe', probeReply: '好', sourceAssessment: { summary: 'test' }, files: [], createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString(), offerToken: randomBytes(32).toString('base64url') } }
+  const offer = () => ({ protocolVersion: 5, offerId: randomUUID(), taskId: randomUUID(), attemptId: randomUUID(), source: { nodeId: a.node.nodeId, baseUrl: a.base, protocolVersion: 5 }, title: '重复', description: '去重', workflow: 'probe', probeReply: '好', sourceAssessment: { summary: 'test' }, files: [], createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString(), offerToken: randomBytes(32).toString('base64url') })
+  const missing = await postOffer({ offer: offer() })
+  assert.equal(missing.status, 400)
+  assert.equal(missing.body.error.code, 'OFFER_SEEN_INVALID')
+  const invalidId = await postOffer({ seenNodes: { kind: 'ids', nodeIds: ['not-a-uuid'] }, offer: offer() })
+  assert.equal(invalidId.status, 400)
+  assert.equal(invalidId.body.error.code, 'OFFER_SEEN_INVALID')
+  const tooMany = await postOffer({ seenNodes: { kind: 'ids', nodeIds: Array.from({ length: 33 }, randomUUID) }, offer: offer() })
+  assert.equal(tooMany.status, 400)
+  assert.equal(tooMany.body.error.code, 'OFFER_SEEN_INVALID')
+  const badBloom = await postOffer({ seenNodes: { kind: 'bloom', version: 2, bits: 'A'.repeat(2731) }, offer: offer() })
+  assert.equal(badBloom.status, 400)
+  assert.equal(badBloom.body.error.code, 'OFFER_SEEN_INVALID')
+  const duplicateOffer = { seenNodes: createSeenNodes([a.node.nodeId, b.node.nodeId]), offer: offer() }
   const first = await postOffer(duplicateOffer)
   assert.equal(first.status, 200)
   assert.equal(first.body.accepted, false)
@@ -294,22 +340,28 @@ test('节点协议拒绝未关联请求，已关联节点的身份和邀请凭�
   assert.equal(identity.status, 200)
   const identityBody = await identity.json()
   assert.equal(identityBody.nodeId, b.node.nodeId)
-  assert.equal(identityBody.protocolVersion, 4)
+  assert.equal(identityBody.protocolVersion, 5)
   const peersView = await a.node.peersView()
   assert.equal(peersView.find(peer => peer.nodeId === b.node.nodeId)?.credentialConfigured, true)
 })
 
-test('computeBroadcastTargets 只按地址与路由历史过滤', () => {
+test('computeBroadcastTargets 只按地址与传播过滤器过滤', () => {
+  const peerOnline = randomUUID()
+  const peerOffline = randomUUID()
+  const peerNoAddress = randomUUID()
+  const peerSeen = randomUUID()
   const peers = [
-    { nodeId: 'peer-online', baseUrl: 'http://127.0.0.1:1', online: true },
-    { nodeId: 'peer-offline', baseUrl: 'http://127.0.0.1:2', online: false },
-    { nodeId: 'peer-no-address', baseUrl: '', online: true },
-    { nodeId: 'peer-in-history', baseUrl: 'http://127.0.0.1:3', online: true },
+    { nodeId: peerOnline, baseUrl: 'http://127.0.0.1:1', online: true },
+    { nodeId: peerOffline, baseUrl: 'http://127.0.0.1:2', online: false },
+    { nodeId: peerNoAddress, baseUrl: '', online: true },
+    { nodeId: peerSeen, baseUrl: 'http://127.0.0.1:3', online: true },
   ]
-  const targets = computeBroadcastTargets(peers, ['peer-in-history'])
-  assert.deepEqual(targets.map(peer => peer.nodeId), ['peer-online', 'peer-offline'])
-  assert.deepEqual(computeBroadcastTargets(peers, []).map(peer => peer.nodeId), ['peer-online', 'peer-offline', 'peer-in-history'])
-  assert.deepEqual(computeBroadcastTargets([], ['x']), [])
+  const filter = createSeenNodes([peerSeen])
+  const targets = computeBroadcastTargets(peers, filter)
+  assert.deepEqual(targets.map(peer => peer.nodeId), [peerOnline, peerOffline])
+  assert.deepEqual(computeBroadcastTargets(peers, createSeenNodes([randomUUID()])).map(peer => peer.nodeId), [peerOnline, peerOffline, peerSeen])
+  assert.deepEqual(computeBroadcastTargets([], filter), [])
+  assert.deepEqual(computeBroadcastTargets(peers, null), [])
 })
 
 test('没有可发送邀请的节点时源任务立即失败', async t => {

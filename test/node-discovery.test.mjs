@@ -71,7 +71,7 @@ test('normalizeDiscovery 归一、截断并拒绝非法输入', () => {
   const nodeId = randomUUID()
   const valid = normalizeDiscovery({
     nodeId: nodeId.toUpperCase(), name: '  节点甲  ', description: 'x'.repeat(1500),
-    baseUrl: 'http://Example.COM:8080/x/', protocolVersion: 4, generatedAt: '2026-01-01T00:00:00.000Z',
+    baseUrl: 'http://Example.COM:8080/x/', protocolVersion: 5, generatedAt: '2026-01-01T00:00:00.000Z',
     workflows: Array.from({ length: 250 }, (_, index) => ({ name: `w-${index}`, description: 'd', revision: index, selfChecked: index % 2 === 0, id: 'workflow-secret', access: { scope: 'owner', nodeIds: ['x'] } })),
   })
   assert.ok(valid)
@@ -79,7 +79,7 @@ test('normalizeDiscovery 归一、截断并拒绝非法输入', () => {
   assert.equal(valid.name, '节点甲')
   assert.equal(valid.description.length, 1000)
   assert.equal(valid.baseUrl, 'http://example.com:8080/x')
-  assert.equal(valid.protocolVersion, 4)
+  assert.equal(valid.protocolVersion, 5)
   assert.equal(valid.generatedAt, '2026-01-01T00:00:00.000Z')
   assert.equal(valid.workflows.length, 200)
   assert.deepEqual(Object.keys(valid.workflows[0]).sort(), ['description', 'name', 'revision', 'selfChecked'])
@@ -87,16 +87,16 @@ test('normalizeDiscovery 归一、截断并拒绝非法输入', () => {
   assert.equal(valid.workflows[1].selfChecked, false)
   assert.equal(normalizeDiscovery(null), null)
   assert.equal(normalizeDiscovery('text'), null)
-  assert.equal(normalizeDiscovery({ nodeId: 'not-a-uuid', protocolVersion: 4 }), null)
+  assert.equal(normalizeDiscovery({ nodeId: 'not-a-uuid', protocolVersion: 5 }), null)
   assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 'abc' }), null)
   assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 0 }), null)
-  const noWorkflows = normalizeDiscovery({ nodeId, protocolVersion: 4, workflows: [null, 3, { name: '' }, { name: 'ok' }] })
+  const noWorkflows = normalizeDiscovery({ nodeId, protocolVersion: 5, workflows: [null, 3, { name: '' }, { name: 'ok' }] })
   assert.equal(noWorkflows.workflows.length, 1)
   assert.deepEqual(noWorkflows.workflows[0], { name: 'ok', description: '', revision: 0, selfChecked: false })
-  assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 4, baseUrl: 'ftp://x/' }).baseUrl, '')
-  assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 4, baseUrl: 'http://user:pass@example.com/path' }).baseUrl, '')
-  assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 4, baseUrl: 'https://user@example.com/' }).baseUrl, '')
-  assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 4, baseUrl: 'http://example.com:8080/ok' }).baseUrl, 'http://example.com:8080/ok')
+  assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 5, baseUrl: 'ftp://x/' }).baseUrl, '')
+  assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 5, baseUrl: 'http://user:pass@example.com/path' }).baseUrl, '')
+  assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 5, baseUrl: 'https://user@example.com/' }).baseUrl, '')
+  assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 5, baseUrl: 'http://example.com:8080/ok' }).baseUrl, 'http://example.com:8080/ok')
 })
 
 test('discoveryFor 按调用方过滤四档范围并隐藏草稿与归档', async t => {
@@ -148,7 +148,7 @@ test('discoveryFor 最多返回 200 条工作流摘要', async t => {
   assert.equal(result.workflows.length, 200)
 })
 
-test('关联后双方 peersView 保存对方发现信息且协议为 4', async t => {
+test('关联后双方 peersView 保存对方发现信息且协议为 5', async t => {
   const a = await startNode(t, 'link-a')
   const b = await startNode(t, 'link-b')
   await setNodeIdentity(a.config, '甲', '甲描述')
@@ -165,7 +165,7 @@ test('关联后双方 peersView 保存对方发现信息且协议为 4', async t
   assert.equal(peerB.discovery.nodeId, b.node.nodeId)
   assert.equal(peerB.discovery.name, '乙')
   assert.equal(peerB.discovery.description, '乙描述')
-  assert.equal(peerB.discovery.protocolVersion, 4)
+  assert.equal(peerB.discovery.protocolVersion, 5)
   assert.equal(peerB.discovery.baseUrl, b.base)
   assert.ok(peerB.discovery.generatedAt)
   assert.ok(peerB.discovery.fetchedAt)
@@ -198,7 +198,7 @@ test('identity 未认证 401，关联后返回节点摘要与可见工作流', a
   assert.equal(response.status, 200)
   const body = await response.json()
   assert.equal(body.nodeId, a.node.nodeId)
-  assert.equal(body.protocolVersion, 4)
+  assert.equal(body.protocolVersion, 5)
   assert.equal(body.baseUrl, a.base)
   assert.equal(body.name, '身份甲')
   assert.equal(body.description, '身份描述')
@@ -280,7 +280,7 @@ test('对端发现响应剥离地址凭据且错误节点 ID 不保存快照', a
     req.resume()
     req.on('end', () => {
       res.setHeader('content-type', 'application/json')
-      res.end(JSON.stringify({ ok: true, protocolVersion: 4, nodeId: peerId, discovery: { nodeId: discoveryNodeId, protocolVersion: 4, name: '假节点', description: '', baseUrl: 'http://user:pass@127.0.0.1:9/', workflows: [], generatedAt: '' } }))
+      res.end(JSON.stringify({ ok: true, protocolVersion: 5, nodeId: peerId, discovery: { nodeId: discoveryNodeId, protocolVersion: 5, name: '假节点', description: '', baseUrl: 'http://user:pass@127.0.0.1:9/', workflows: [], generatedAt: '' } }))
     })
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -327,11 +327,11 @@ test('identity 与 discovery 响应只含归一后的摘要字段', async t => {
   const discoveryResponse = await fetch(a.base + '/api/node/v1/discovery', {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...authorized(token) },
-    body: JSON.stringify({ protocolVersion: 4, discovery: { nodeId: b.node.nodeId, protocolVersion: 4, name: '乙', workflows: [] } }),
+    body: JSON.stringify({ protocolVersion: 5, discovery: { nodeId: b.node.nodeId, protocolVersion: 5, name: '乙', workflows: [] } }),
   })
   assert.equal(discoveryResponse.status, 200)
   const discoveryBody = await discoveryResponse.json()
-  assert.equal(discoveryBody.protocolVersion, 4)
+  assert.equal(discoveryBody.protocolVersion, 5)
   assert.deepEqual(discoveryBody.discovery.workflows, [{ name: 'sum-public', description: 'd', revision: 1, selfChecked: false }])
   const text = JSON.stringify(identity) + JSON.stringify(discoveryBody)
   assert.equal(text.includes(secret), false)
@@ -362,4 +362,3 @@ test('超过 1MB 的发现交换载荷可以成功', async t => {
   assert.equal(peerA.discovery.workflows[0].description.length, 4000)
   assert.equal(peerA.discoveryError, null)
 })
-

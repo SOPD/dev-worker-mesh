@@ -183,14 +183,14 @@ test('按节点 ID 屏蔽只拦截入站节点协议，出站测试与发现不�
   const blockedDiscovery = await fetch(a.base + '/api/node/v1/discovery', {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...authorized(bTokenForA) },
-    body: JSON.stringify({ protocolVersion: 4, discovery: { nodeId: b.node.nodeId, protocolVersion: 4, name: 'b', workflows: [] } }),
+    body: JSON.stringify({ protocolVersion: 5, discovery: { nodeId: b.node.nodeId, protocolVersion: 5, name: 'b', workflows: [] } }),
   })
   assert.equal(blockedDiscovery.status, 403)
   assert.equal((await blockedDiscovery.json()).error.code, 'NODE_BLOCKED')
   const blockedOffers = await fetch(a.base + '/api/node/v1/offers', {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...authorized(bTokenForA) },
-    body: JSON.stringify({ routeHistory: [b.node.nodeId], offer: {} }),
+    body: JSON.stringify({ offer: {} }),
   })
   assert.equal(blockedOffers.status, 403)
   await assert.rejects(() => b.node.addPeer(a.base, a.linkToken), error => error.code === 'NODE_BLOCKED')

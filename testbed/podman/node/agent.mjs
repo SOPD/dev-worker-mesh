@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { NodeService } from '../lib/node-service.mjs'
 import { NodeRequestRouter, nodeRequestErrorResponse } from '../lib/node-http.mjs'
 import { LINK_TOKEN_REF } from '../lib/node-configuration.mjs'
+import { normalizeSeenNodes } from '../lib/propagation-filter.mjs'
 
 const ALIAS = process.env.LAB_ALIAS || 'node'
 const DATA_DIR = process.env.LAB_DATA_DIR || '/data'
@@ -116,11 +117,13 @@ node.on('change', task => {
 const offerEvents = []
 const productHandleOffer = node.handleOffer.bind(node)
 node.handleOffer = async (wrapper, options = {}) => {
+  const seenNodes = normalizeSeenNodes(wrapper?.seenNodes)
   const event = {
     ts: new Date().toISOString(),
     fromNodeId: String(options.fromNodeId ?? ''),
     offerId: String(wrapper?.offer?.offerId ?? ''),
-    routeHistory: Array.isArray(wrapper?.routeHistory) ? wrapper.routeHistory.map(String) : [],
+    seenKind: seenNodes?.kind ?? '',
+    seenNodeIds: seenNodes?.kind === 'ids' ? seenNodes.nodeIds : [],
     accepted: false,
     forwarded: false,
     forwardedCount: null,

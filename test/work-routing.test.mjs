@@ -338,7 +338,7 @@ test('源节点适配推断失败时不广播，任务明确失败', async t => 
   assert.equal((await b.node.listTasks()).some(item => item.taskId === task.taskId), false)
 })
 
-test('候选节点推断 forward 时不接单并按路由历史继续广播到更远节点', async t => {
+test('候选节点推断 forward 时不接单并按传播过滤器继续广播到更远节点', async t => {
   const a = await startNode(t, 'fit-chain-a')
   const b = await startNode(t, 'fit-chain-b')
   const c = await startNode(t, 'fit-chain-c')
