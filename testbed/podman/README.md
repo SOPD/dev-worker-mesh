@@ -1,5 +1,7 @@
 # Podman 本地多节点组网测试工程（testbed/podman）
 
+> **历史快照说明（2026-12-29）**：本文档及同目录多数记录描述的是旧协议/旧路由实现（如 `routeHistory`、`maxHops`、`offerTtlMs`、`acceptDecisionMs` 等），尚未同步到当前的节点协议 v5、有界传播过滤器（`seenNodes`）和统一过期语义。当前行为以 [README](../../README.md)、[行为说明](../../docs/DETAIL.md) 和 [规格](../../specs/dev-worker-mesh/SPEC.md) 为准。本文中的测试结果只代表当时快照，不得视为当前协议下的验证结果；容器测试床尚未在当前协议上实际运行。
+
 本工程在本地 Podman 环境中，用真实容器节点运行 dev-worker-mesh 当前工作树的产品代码
 （lib/node-service.mjs 的 NodeService 与 lib/node-http.mjs 的 NodeRequestRouter），
 自动化验证多节点组网、任务路由、文件回传、鉴权、状态持久化与故障恢复。

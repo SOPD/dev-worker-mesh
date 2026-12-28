@@ -1,5 +1,7 @@
 # testbed/podman 需求追踪矩阵（TRACEABILITY）
 
+> **历史快照说明（2026-12-29）**：本矩阵中的用例、参数和代码行号对应旧协议/旧路由实现，尚未同步到当前的节点协议 v5、有界传播过滤器（`seenNodes`）和统一过期语义。当前行为以 [README](../../README.md)、[行为说明](../../docs/DETAIL.md) 和 [规格](../../specs/dev-worker-mesh/SPEC.md) 为准；本文中的验证映射不得视为当前协议下的验证结果。
+
 > 状态：追踪规格，不是执行结果。本矩阵声明「需求 → 用例 → oracle/证据」的映射关系；
 > 2026-12-25 独立 full 实跑结果（修复前 14 通过、FILE-002 失败为已知产品缺陷；DWM-DEF-001 修复后 full 15/15）记录在 [RESULTS.md](RESULTS.md)，本文不重复铺陈结论。
 > 用例步骤与断言的权威来源是 cases/ 源文件与 --catalog 生成的 CASE_CATALOG.md；本文只给需求级映射与证据索引，

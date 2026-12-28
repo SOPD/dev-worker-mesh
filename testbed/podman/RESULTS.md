@@ -1,5 +1,7 @@
 # Podman 多节点组网测试实跑结果（2026-12-25）
 
+> **历史结果说明（2026-12-29）**：本文中的 full 15/15 等结果对应 2026-12-25 的旧协议快照，不适用于当前的节点协议 v5、有界传播过滤器（`seenNodes`）和统一过期语义。当前行为以 [README](../../README.md)、[行为说明](../../docs/DETAIL.md) 和 [规格](../../specs/dev-worker-mesh/SPEC.md) 为准；容器测试床尚未在当前协议上实际运行，不能把本文结果视为当前验证通过。
+
 本文记录本工程在当前工作树快照上的实际执行结果。设计与证据等级见 [DESIGN_REVIEW.md](DESIGN_REVIEW.md)，用例设计见 [CASE_CATALOG.md](CASE_CATALOG.md)，已知产品缺陷见 [KNOWN_DEFECTS.md](KNOWN_DEFECTS.md)。第 1–5 节保留 2026-12-25 修复前 full 14/15 的历史记录；第 6 节为 DWM-DEF-001 修复后的复跑证据（full 15/15）。
 
 ## 1. 被测快照与环境

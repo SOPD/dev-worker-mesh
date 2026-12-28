@@ -575,7 +575,7 @@ window.__ModuleLoader__.load({
     const MODEL_MODE_OPTIONS = [['inherit', '继承当前默认'], ['fixed', '手动指定']]
     const AUTH_METHOD_OPTIONS = [['none', '无需登录'], ['token', '访问令牌'], ['basic', '用户名与口令']]
     const CREATE_MODE_OPTIONS = [['manual', '手动填写'], ['ai', 'AI 生成草稿']]
-    const WORK_MODE_DETAIL = '按资源判断：只依据本机资源判断。\n自动推断工作流：结合已发布工作流推断。\n严格工作流：只接受明确指定工作流的任务。'
+    const WORK_MODE_DETAIL = '按资源判断：依据本机环境、资源与已发布工作流做适配推断；匹配到工作流时只记录提示，不绑定流程。\n自动推断工作流：从调用方获准且匹配的已发布工作流中选择并绑定；匹配不到则广播。\n严格工作流：不本机执行无名称任务；目标是本机时失败，否则广播。'
     const SCHEDULING_DETAIL = '调度许可只改变 worker 提示，不改变访问权限。\n仅声明：只使用任务随附或工作流声明的资源和系统公开运行资源，不搜索其他 session 或项目。\n自动推断：默认关注当前任务，必要时可自行判断其他资源。\n全局：不追加该段提示，不扩大权限。'
     const MODEL_SOURCE_DETAIL = '继承当前默认：使用 DSH 的默认模型。\n手动指定：固定使用所选 Provider、模型与推理强度。'
     const ACCESS_SCOPE_DETAIL = '公开：任意源节点（可经转发）可调用。\n本机：仅本节点可调用。\n仅工作流指定：任务明确指定调用时可用。\n节点指定：仅名单内节点可调用。\n范围修改随下一次发布生效。\n节点名单每行一个 UUID，也可用逗号分隔；自动忽略无效项并去重。'

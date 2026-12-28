@@ -4,6 +4,8 @@
 
 ## 总体设计
 
+定位与取舍：本系统以“资源 + 执行器 = 完成任务”为核心理念，节点是以团队为单位的信任域；资源与 DSH Agent 执行器在节点本地结合，任务由源节点发起、候选节点评估、唯一授予，结果回写源节点。系统不内置独立的负载均衡模块：负载均衡可以由源节点或会话 AI 基于节点发现、任务历史与会话上下文自然形成，节点状态接入后可进一步增强。可信域内以工作流任务要求与 AI 自检约束交付；确定性硬门控、脚本校验和用户/组织身份层属于可选演进方向，不描述为当前已实现能力。
+
 ### 目标与系统定位
 
 - 一个节点只运行一个 `NodeService`，只监听一个端口，只使用一个节点工作目录。
@@ -51,8 +53,8 @@
 - **源节点**：用户提交任务、保存该任务的任务文件夹并接收结果的唯一节点。
 - **任务邀请（offer）**：请节点评估是否接受任务的协议消息；收到邀请不等于执行。
 - **候选**：收到有效任务邀请、可以评估是否接受的已关联节点。**执行节点 / 获授节点**：被源节点唯一授予执行权的节点。**中间节点**：收到邀请但本机不适合执行、只按规则继续转发的节点。
-- **路由历史**：当前邀请分支从源节点开始已经经过的节点 ID 集合，含源节点与当前节点，随 offer 包装逐跳传递。
-- **广播目标**：当前全部关联节点（有 `baseUrl`）减去路由历史；不按 `online=false` 排除，没有最大跳数。
+- **传播过滤器（`seenNodes`）**：随邀请包装逐跳传递的已覆盖节点集合，包含已选择直接投递或已处理该邀请的节点，含源节点、转发节点与直接收件目标。它是压缩的发送优化，不证明对方已收到；直接收件节点不能因自己出现在过滤器中而跳过处理。
+- **广播目标**：当前全部关联节点（有 `baseUrl`）减去传播过滤器判定的已覆盖节点；不按 `online=false` 排除，没有最大跳数。过滤器有假阳性，发送失败或误判都可能使其他分支少一次投递尝试，不保证所有可达节点都收到邀请。
 - **广播**：源节点确认本机无法完成后，向全部广播目标并发发送同一任务邀请；最终仍只由一个获授节点执行，不是所有目标都执行，也不在中间节点汇合结果。
 - **提交结果**：任务完成后的结果提交。默认且当前唯一的去向是任务源节点：结果摘要与结果文件直接写入源节点该任务的任务文件夹（`output/`），不经过中间节点，也不需要选择接收节点。
 - **本机适配推断**：不调用工具、不做探索，只依据任务与本机生效环境、资源、已发布可用工作流判断 `local`（本机执行）或 `forward`（广播邀请）；适用于 `resource` 工作模式与候选接取判断，指定名称且本机唯一可用时不经过推断。
@@ -121,11 +123,12 @@ offered -> granted -> result_received -> done | failed
 节点记录包含 `nodeId`、地址、来源、首次连接时间、最近连接时间、最近尝试时间、在线状态、最近错误，以及发现信息（`discovery`）与发现错误（`discoveryError`）。手工配置和任务授予时建立的直连保存为同一种记录；节点关联凭据按方向保存在 DSH 凭据服务中，不写入节点关联 JSON、配置、任务记录或日志；`peersView` 原样透出 `discovery` 与 `discoveryError`，不含任何凭据。
 
 - 节点互联口令只用于发起关联：一方输入对方地址和互联口令后，双方交换独立关联凭据并保存对方，另一方向无需重复发起。
-- 关联成功后（`addPeer`）双方做一次双向发现交换：`GET /api/node/v1/identity`（关联凭据鉴权）响应在 `nodeId`/`baseUrl`/`protocolVersion` 基础上增加扁平字段 `name`、`description`、`workflows`、`generatedAt`；`POST /api/node/v1/discovery`（关联凭据鉴权）请求 `{protocolVersion, discovery}`、响应 `{ok:true, protocolVersion, nodeId, discovery}`，接收方校验 `discovery.nodeId` 等于认证来源节点、`protocolVersion=4`，保存到 `peer.discovery` 并返回本节点对调用方过滤后的 discovery，发起方也保存对端返回的 discovery。`testPeer` 成功后也刷新 `peer.discovery`；`reconnectPeers` 复用 `testPeer`，重启后自动刷新。交换失败只记录 `peer.discoveryError`，不让已建立的关联失败。`workflows` 是当前节点未归档、已发布、且对认证调用方允许（调用方 = 对端 nodeId，显式调用语义）的工作流摘要，字段仅 `{name, description, revision, selfChecked}`，不含工作流 ID、资源、权限、flow、调用范围名单、凭据或额外网络地址，也不共享本地 observed 网卡地址/hostname；范围判断复用 access-policy 的调用方范围判断：`owner` 对远端不可见、`explicit` 在发现列表按显式调用可见、`nodes` 仅名单内、`public` 可见，草稿/归档不可见；节点名称/描述取 applied 配置。`peer.discovery` 存储形状为 `{nodeId, name, description, baseUrl, protocolVersion, workflows, generatedAt, fetchedAt}`。RPC：`nodePeers.discover {nodeId} -> {peer}`（失败时 RPC 抛错，`peer.discoveryError` 已记录）；`nodePeers.list` 保持现有 `{peers}` 且 peer 带 `discovery`/`discoveryError`。面板节点互联区可查看发现信息并“刷新信息”。
+- 关联成功后（`addPeer`）双方做一次双向发现交换：`GET /api/node/v1/identity`（关联凭据鉴权）响应在 `nodeId`/`baseUrl`/`protocolVersion` 基础上增加扁平字段 `name`、`description`、`workflows`、`generatedAt`；`POST /api/node/v1/discovery`（关联凭据鉴权）请求 `{protocolVersion, discovery}`、响应 `{ok:true, protocolVersion, nodeId, discovery}`，接收方校验 `discovery.nodeId` 等于认证来源节点、`protocolVersion=5`，保存到 `peer.discovery` 并返回本节点对调用方过滤后的 discovery，发起方也保存对端返回的 discovery。`testPeer` 成功后也刷新 `peer.discovery`；`reconnectPeers` 复用 `testPeer`，重启后自动刷新。交换失败只记录 `peer.discoveryError`，不让已建立的关联失败。`workflows` 是当前节点未归档、已发布、且对认证调用方允许（调用方 = 对端 nodeId，显式调用语义）的工作流摘要，字段仅 `{name, description, revision, selfChecked}`，不含工作流 ID、资源、权限、flow、调用范围名单、凭据或额外网络地址，也不共享本地 observed 网卡地址/hostname；范围判断复用 access-policy 的调用方范围判断：`owner` 对远端不可见、`explicit` 在发现列表按显式调用可见、`nodes` 仅名单内、`public` 可见，草稿/归档不可见；节点名称/描述取 applied 配置。`peer.discovery` 存储形状为 `{nodeId, name, description, baseUrl, protocolVersion, workflows, generatedAt, fetchedAt}`。RPC：`nodePeers.discover {nodeId} -> {peer}`（失败时 RPC 抛错，`peer.discoveryError` 已记录）；`nodePeers.list` 保持现有 `{peers}` 且 peer 带 `discovery`/`discoveryError`。面板节点互联区可查看发现信息并“刷新信息”。
 - 节点启动并完成监听后，尝试用已保存的关联凭据连接已保存节点；双方可以同时拨号，不要求固定发起方。
-- 源节点向广播目标发送任务邀请，包装为 `{ routeHistory: [源节点 ID] }`；offer 体携带任务的目标节点与工作流名称要求（如有）。收到邀请的节点校验 `routeHistory` 为非空、去重合法 UUID 数组，要求末项与认证来源节点一致；若包含本节点则忽略；协议版本不一致的邀请直接被拒绝（当前 `PROTOCOL_VERSION=4`，关联节点需同一版本）。处理节点把自己的 nodeId 加入历史后再计算广播目标，只向未在历史中的直接关联节点继续转发同一 offer。节点按 `offerId` 去重，`seenOffers` 同样以 `expiresAt` 过期。`online=false` 不作为排除条件；缺少出站关联凭据只记录警告并跳过该目标。
+- 源节点向广播目标发送任务邀请，包装为 `{ seenNodes, offer }`，不再携带 `routeHistory`；offer 体携带任务的目标节点与工作流名称要求（如有）。`seenNodes` 包含源节点自身和本轮确实取得出站凭据、将尝试发送的直接目标。节点数不超过 32 时使用去重排序的 `{kind:"ids",nodeIds}`；超过后使用 `{kind:"bloom",version:1,bits}`，版本 1 固定 16,384 位、4 个 SHA-256 位置，位图为 2048 字节并以 base64url 编码。布隆形式不扩容，加入新目标只置位。非法字段返回 400 `OFFER_SEEN_INVALID`；协议版本不一致的邀请直接被拒绝（当前 `PROTOCOL_VERSION=5`，关联节点需同一版本）。
+- 收到邀请的节点校验来源、过期、`seenNodes` 与 `seenOffers`，不因自己出现在过滤器中而跳过处理；同一 `offerId` 在本节点只处理一次，`seenOffers` 以 `expiresAt` 过期。需要转发时把自己的 nodeId 加入过滤器，只向未被过滤器判定覆盖的直接关联节点转发；取得出站凭据后把本轮新目标写入过滤器再发送，缺少出站凭据的目标不写入并只记录警告。`online=false` 不作为排除条件。布隆过滤器没有假阴性但有假阳性，未覆盖节点可能被跳过；发送目标已在发送前声明为覆盖，直接发送失败也不撤回，因此不保证其他分支会补投。并发分支共同发送给尚未相互知晓的共同邻居不在消除范围内，接收端仍按 `offerId` 去重。
 - 收到邀请的节点按当前生效策略与任务要求判断能否接取：`allowExecute` 关闭、未就绪、目标不是本节点、指定名称但本机没有唯一可用的获准同名工作流、`workflow-strict` 收到无名称任务、`workflow-auto` 无获准候选或匹配不到时都不能接取；能接取才直连源节点接受，不能接取且 `allowForward` 允许时继续转发，两者都不允许时向源节点发送诊断性拒绝（只记录日志，不写任务状态）。广播后源节点不再参与候选、不再本机执行。
-- 有目标的任务只由目标节点接取：非目标节点的 accept 被拒绝（`TARGET_MISMATCH`），目标可经多跳转发到达；目标不能执行时任务最终失败，不回退其他节点或源节点。任务要求工作流名称时，候选必须回传与要求名称一致的本地绑定（本地工作流 ID 与修订），否则不接受。多个远端候选仍唯一授予，按自检优先、最早到达选择，不做负载均衡。
+- 有目标的任务只由目标节点接取：非目标节点的 accept 被拒绝（`TARGET_MISMATCH`），目标可经多跳转发到达；目标不能执行时任务最终失败，不回退其他节点或源节点。任务要求工作流名称时，候选必须回传与要求名称一致的本地绑定（本地工作流 ID 与修订），否则不接受。多个远端候选仍唯一授予，按自检优先、最早到达选择；该遴选规则不读取节点负载，不做内置均衡，是否按节点信息选择目标由源节点、用户或会话 AI 的调度判断决定。
 - 候选节点必须直连源节点，只有连接成功并收到授予后才执行；中间节点不接触结果和产物。
 - 任务 offer 携带任务 `selfChecked`；候选节点 POST accept 时除 `offerId`、`attemptId`、`nodeId`、`baseUrl`、`peerToken` 外自报自身当前自检完成状态 `selfChecked`，work 候选还回传自己本机推断的 `workflowMatched/matchedWorkflowId/matchedWorkflowName`。accept 请求超时跟随邀请剩余有效期（剩余时间加 5 秒余量），不会在等待授予时提前断开。
 - 遴选时间 `selectionMs` 默认 30000ms（节点配置或任务覆盖，允许 0，最大 24 小时）；派发时 `selectionDeadline = min(派发时刻 + selectionMs, expiresAt)`。`selectionDeadline` 之前到达的 accept 全部排队，不提前授予；到点有候选时按 `selfChecked=true` 优先、否则最早到达唯一授予，其余返回 409 `ALREADY_GRANTED`。到点没有候选则继续等待；超过 `selectionDeadline` 且未到 `expiresAt` 时，第一个到达的有效 accept 立即获授，其后拒绝。到 `expiresAt` 仍未授予则废弃等待并以 `NO_CANDIDATE_CONNECTED` 失败。候选自报是偏好信息，不是源节点对候选的远端验证，不提供传输加密或新的信任边界，授予仍唯一，失败不自动重试。
@@ -154,7 +157,7 @@ offered -> granted -> result_received -> done | failed
 
 ### 可维护性边界
 
-- 核心对象与状态机位于 `lib/node-service.mjs`，不依赖 DSH、QQ 或浏览器；固定广播目标计算 `computeBroadcastTargets(peers, routeHistory)`、统一截止判断、遴选队列与适配推断钩子都在该核心或纯函数中；适配推断钩子可注入，核心不直接调用模型。
+- 核心对象与状态机位于 `lib/node-service.mjs`，不依赖 DSH、QQ 或浏览器；固定广播目标计算 `computeBroadcastTargets(peers, seenNodes)`、统一截止判断、遴选队列与适配推断钩子都在该核心或纯函数中；传播过滤器的精确列表、布隆编解码、校验与查询位于纯模块 `lib/propagation-filter.mjs`；适配推断钩子可注入，核心不直接调用模型。
 - 通用任务执行器位于 `lib/dsh-work-runner.mjs`，是节点核心的可注入适配器，工作流节点流程推进也在该文件；每次任务运行前由执行节点读取本机能力快照，并把插件简报注入单轮任务或 flow 节点提示；单轮执行前与每个 flow 节点/新 session 开始前由执行节点调用注入的策略复核钩子（执行许可、就绪、绑定复核、工作模式），任务记录不携带模型凭据。
 - 轻量适配推断适配器位于 `lib/dsh-fit-assessor.mjs`，由插件装配成 `fitAssessor` 注入；它直接调用 DSH LLM 服务的单轮 `stream`，不传工具、不创建 Agent 会话，超时/模型错误/非法 JSON/非法字段均以 `FIT_ASSESSMENT_FAILED` 抛错，不在此做匹配工作流的二次硬校验。术语与提示简报的单一代码源位于 `lib/mesh-briefing.mjs`，本机能力安全快照由 `NodeConfiguration.localCapabilityContext()` 从 applied 配置生成。
 - DWMWorkspace 工作区管理位于 `lib/dwm-workspace.mjs`：幂等创建与任务会话归组，失败只 warn，不阻断任务执行与插件加载。
@@ -212,9 +215,9 @@ offered -> granted -> result_received -> done | failed
 **可验收结果**：
 
 - 动态直连成功后双方保存节点，重启后加载并重连；
-- 源节点确认本机无法完成后才广播：没有匹配工作流/本机不适合时按固定程序逻辑计算广播目标，向当前全部有关联地址的节点减去路由历史并发同一 offer；离线节点仍可成为目标，缺少出站凭据只警告跳过，没有最大跳数；节点按 `offerId` 去重，历史包含本节点时不再处理；
-- 每个中间节点把自己的 nodeId 加入路由历史再转发给未在历史中的直接关联节点；环状、全连通或多分支拓扑不会回到已访问节点；同一 offerId 经不同分支再次到达时不再处理；
-- 邀请包装只记录 `routeHistory`，offer 携带源、任务、统一截止 `expiresAt`、任务 `selfChecked`、当前任务标志与目标节点/工作流名称要求（如有）；协议版本 4，版本不一致的邀请直接被拒绝，关联节点需同一版本；任务截止 `taskDeadlineMs` 默认 2 小时（`expiresAt = createdAt + taskDeadlineMs`），`selectionMs` 默认 30000ms（可按节点或任务覆盖）；没有 `offerTtlMs`、`maxHops`、`hopCount`、`previousHop`、`offerExpiresAt` 或 `acceptDecisionMs`；
+- 源节点确认本机无法完成后才广播：没有匹配工作流/本机不适合时按固定程序逻辑计算广播目标，向当前全部有关联地址且未被传播过滤器判定覆盖的节点并发同一 offer；离线节点仍可成为目标，缺少出站凭据只警告跳过且不写入过滤器，没有最大跳数；节点按 `offerId` 去重，直接收件节点不会因自己出现在过滤器中而跳过处理；
+- 每个中间节点把自己的 nodeId 加入传播过滤器再转发给未被过滤器覆盖的直接关联节点；环状、全连通或多分支拓扑不会主动发回已覆盖节点；同一 offerId 经不同分支并发到达时接收端只处理一次，但共同邻居仍可能收到两份在途邀请；
+- 邀请包装只携带 `seenNodes`，offer 携带源、任务、统一截止 `expiresAt`、任务 `selfChecked`、当前任务标志与目标节点/工作流名称要求（如有）；协议版本 5，版本不一致的邀请直接被拒绝，关联节点需同一版本；任务截止 `taskDeadlineMs` 默认 2 小时（`expiresAt = createdAt + taskDeadlineMs`），`selectionMs` 默认 30000ms（可按节点或任务覆盖）；没有 `offerTtlMs`、`maxHops`、`hopCount`、`previousHop`、`offerExpiresAt` 或 `acceptDecisionMs`；
 - 有目标的任务只由目标节点接取：非目标 accept 返回 `TARGET_MISMATCH`，目标可经多跳转发到达，目标不能执行则任务失败、不回退；任务要求工作流名称时候选必须回传与要求名称一致的本地绑定，否则不接受；不能接取且不允许转发的节点发送诊断性拒绝，源节点只记录、不写任务状态；
 - 遴选截止前到达的候选全部排队，到 `selectionDeadline` 按 `selfChecked=true` 优先、否则最早到达唯一授予，其余拒绝；到点无候选则继续等待，超过遴选时间后第一个到达的有效 accept 立即获授、其后拒绝；
 - 候选必须直连源节点才能接受；候选 accept 时自报自身当前自检完成状态 `selfChecked`，accept 请求超时跟随 offer 剩余有效期（剩余时间加 5 秒余量）；授予后任务记录更新为获授候选上报的 `selfChecked`；授予仍唯一；
@@ -223,7 +226,7 @@ offered -> granted -> result_received -> done | failed
 
 **场景故事与测试**：
 
-- 多跳转发与整条路由历史排除、回环/跨链接不重发、离线关联目标、缺少凭据/地址、无目标立即失败、过期邀请丢弃、统一 `expiresAt` 凭据与执行失败、遴选窗口内排队与到点授予的 `selfChecked` 偏好、窗口结束后先到先得、并发唯一授予、到期竞态、适配 local/forward/error 与候选误转发（`SOURCE_UNREACHABLE` 不广播）、文件直连回传、获授失败后不自动重试、协议版本 4 → `test/node-network.test.mjs`
+- 多跳转发与传播过滤器排除、回环/已覆盖节点不重发、直接收件不被自身过滤、并发共同邻居只处理一次、缺少凭据目标不写入过滤器且可由其他分支补上、离线关联目标、缺少凭据/地址、无目标立即失败、过期邀请丢弃、统一 `expiresAt` 凭据与执行失败、遴选窗口内排队与到点授予的 `selfChecked` 偏好、窗口结束后先到先得、并发唯一授予、到期竞态、适配 local/forward/error 与候选误转发（`SOURCE_UNREACHABLE` 不广播）、文件直连回传、获授失败后不自动重试、协议版本 5 → `test/node-network.test.mjs`；精确/布隆转换、固定体积、校验与误判边界 → `test/propagation-filter.test.mjs`
 - 目标定向与名称绑定、工作模式判断、许可开关与诊断拒绝、策略边界复核 → `test/task-targeting.test.mjs`
 
 ### 3. 节点协议鉴权：互联口令、关联凭据与任务临时凭据
@@ -324,7 +327,7 @@ offered -> granted -> result_received -> done | failed
 - 有目标时：非目标绝不接受，目标不能执行则失败、不回退，目标可经多跳转发到达；目标为本机时只本机判定，不可执行则失败且不广播；广播后源节点不再参与候选；
 - 插件简报注入单轮 work 与 flow 节点提示，含术语、本机环境/资源和已发布工作流摘要（按调用方过滤，排除 explicit-only）、匹配标志提示、调度许可段落（`declared`/`inferred` 注入，`global` 不追加）以及不探索不先调用工具、未匹配时首行 `CANNOT_COMPLETE: 原因` 立即停止、不自行转发广播和不泄露凭据的规则；本机环境摘要只由执行节点自己提供，不随 offer、不落任务快照；所有 worker 提示完整保留最长 20000 字任务描述，默认提示预算 48000 字符并保护尾部规则；
 - `workflowMatched`（boolean，可缺省）只是提示/展示标志；本机执行还是广播由工作模式、任务目标与工作流名称等规则决定；显式名称或绑定工作流的任务记 true，内置 probe/file-echo 不推断、未知；
-- 本机判断可执行并成功时任务结束且不广播；判定不能本机执行时立即按 `全部关联节点 − 路由历史` 广播；执行一旦开始或获得执行资格后失败就终止并汇报（`WORK_CANNOT_HANDLE`、`WORK_RUNNER_UNAVAILABLE` 等），不自动广播、不重试、不换工作流、不重选；无目标立即失败，有过目标但到期无人获授或无人接受以 `NO_CANDIDATE_CONNECTED` 失败，不伪造结果；
+- 本机判断可执行并成功时任务结束且不广播；判定不能本机执行时立即按 `全部关联节点 − 传播过滤器` 广播；执行一旦开始或获得执行资格后失败就终止并汇报（`WORK_CANNOT_HANDLE`、`WORK_RUNNER_UNAVAILABLE` 等），不自动广播、不重试、不换工作流、不重选；无目标立即失败，有过目标但到期无人获授或无人接受以 `NO_CANDIDATE_CONNECTED` 失败，不伪造结果；
 - 源节点与候选节点的推断失败都不广播/不接单不转发；候选 `local` 但源节点不可达时返回 `SOURCE_UNREACHABLE`，不得落入转发；候选 `forward` 才加入历史并继续转发；
 - 候选接单时回传本机推断的 `workflowMatched/matchedWorkflowId/matchedWorkflowName`，授予后源任务标志跟随获授候选；接收节点远端任务副本使用候选本机结果；工作流匹配与匹配工作流名在两端口任务中心按三态展示；
 - 任务携带源节点 Git 仓库地址（不含凭据），接收节点合并自己配置的 Git 仓库；
@@ -401,7 +404,7 @@ offered -> granted -> result_received -> done | failed
 
 - 发现：
   - `GET /api/node/v1/identity`（关联凭据鉴权）响应在原有 `nodeId`/`baseUrl`/`protocolVersion` 基础上增加扁平字段 `name`、`description`、`workflows`、`generatedAt`；
-  - 新增 `POST /api/node/v1/discovery`（关联凭据鉴权）：请求 `{protocolVersion, discovery}`，响应 `{ok:true, protocolVersion, nodeId, discovery}`；接收方校验 `discovery.nodeId` 等于认证来源节点、`protocolVersion=4`，保存到 `peer.discovery` 并返回本节点对调用方过滤后的 discovery；发起方也保存对端返回的 discovery；
+  - 新增 `POST /api/node/v1/discovery`（关联凭据鉴权）：请求 `{protocolVersion, discovery}`，响应 `{ok:true, protocolVersion, nodeId, discovery}`；接收方校验 `discovery.nodeId` 等于认证来源节点、`protocolVersion=5`，保存到 `peer.discovery` 并返回本节点对调用方过滤后的 discovery；发起方也保存对端返回的 discovery；
   - `workflows` 是当前节点未归档、已发布、且对认证调用方允许（调用方 = 对端 nodeId，显式调用语义）的工作流摘要，字段仅 `{name, description, revision, selfChecked}`，不含工作流 ID、资源、权限、flow、调用范围名单、凭据或额外网络地址，也不共享本地 observed 网卡地址/hostname；范围判断复用 access-policy 的调用方范围判断：`owner` 对远端不可见、`explicit` 在发现列表按显式调用可见、`nodes` 仅名单内、`public` 可见，草稿/归档不可见；节点名称/描述取 applied 配置；
   - `addPeer` 关联成功后做一次双向发现交换；`testPeer` 成功后刷新 `peer.discovery`；`reconnectPeers` 复用 `testPeer`，重启后自动刷新；交换失败只记录 `peer.discoveryError`，不让已建立的关联失败；
   - `peer.discovery` 存储形状为 `{nodeId, name, description, baseUrl, protocolVersion, workflows, generatedAt, fetchedAt}`；peer 记录新增 `discovery` 与 `discoveryError`，`peersView` 原样透出（不含任何凭据）；
