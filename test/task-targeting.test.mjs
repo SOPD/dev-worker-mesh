@@ -135,6 +135,24 @@ test('本机无同名工作流时广播，远端按名称接取并冻结本地�
   assert.deepEqual(remote.selectedWorkflow, { nodeId: b.node.nodeId, workflowId: stableUuid('报告流程'), workflowName: '报告流程', revision: 2, selectedBy: 'task' })
 })
 
+test('远端工作流编号带 workflow- 前缀时按名称绑定仍被源节点接受', async t => {
+  const a = await startNode(t, 'real-wfid-a')
+  const b = await startNode(t, 'real-wfid-b')
+  const workflowId = `workflow-${randomUUID()}`
+  a.node.policyProvider = () => policy()
+  a.node.workflowPlanProvider = () => notFound
+  a.node.workRunner = async () => { throw new Error('源节点不应执行') }
+  b.node.policyProvider = () => policy()
+  b.node.workflowPlanProvider = ({ callerNodeId, workflowName }) => workflowName === '真实编号流程' ? planFor('真实编号流程', { workflowId, callerNodeId }) : notFound
+  b.node.workRunner = async () => ({ summary: '远端按真实编号完成', artifacts: [] })
+  await connectAll(a, b)
+  const created = await a.node.createTask({ title: '真实工作流编号', description: '远端本地编号带前缀', workflowName: '真实编号流程' })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 8000 })
+  assert.equal(task.status, 'succeeded', JSON.stringify(task.error))
+  assert.equal(task.attempt.grantedNodeId, b.node.nodeId)
+  assert.deepEqual(task.selectedWorkflow, { nodeId: b.node.nodeId, workflowId, workflowName: '真实编号流程', revision: 2, selectedBy: 'task' })
+})
+
 test('节点内同名不唯一时不猜测：源节点不本机执行，转由网络处理', async t => {
   const a = await startNode(t, 'named-amb-a')
   const b = await startNode(t, 'named-amb-b')
@@ -534,7 +552,7 @@ test('接收节点 workflow-auto 时只从源节点获准候选中选择并绑�
   a.node.autoCandidateProvider = () => []
   a.node.workRunner = async () => ({ summary: '源节点不应执行', artifacts: [] })
   b.node.policyProvider = () => policy({ workMode: 'workflow-auto' })
-  const sharedId = stableUuid('共享流程')
+  const sharedId = `workflow-${stableUuid('共享流程')}`
   b.node.autoCandidateProvider = ({ callerNodeId }) => callerNodeId === a.node.nodeId ? [{ id: sharedId, name: '共享流程' }] : []
   b.node.workflowPlanProvider = ({ workflowId, callerNodeId }) => workflowId === sharedId ? planFor('共享流程', { workflowId: sharedId, callerNodeId, explicit: false }) : notFound
   b.node.fitAssessor = async () => ({ verdict: 'local', workflowMatched: true, matchedWorkflowId: sharedId, matchedWorkflowName: '共享流程' })
