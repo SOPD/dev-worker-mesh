@@ -1,6 +1,6 @@
 {
   "name": "dsh-dev-worker-mesh",
-  "version": "0.0.11",
+  "version": "0.0.18",
   "private": true,
   "description": "DSH AI 原生多节点任务协作插件：资源 + 执行器 = 完成任务，资源与 DSH Agent 执行器留在节点本地，团队以互联节点为信任域，任务唯一授予、结果与产物写回发起节点。",
   "type": "module",

@@ -553,3 +553,108 @@ test('verdict=local 但源节点连接失败时不广播转发', async t => {
   assert.equal(cExecuted, false)
   assert.equal((await c.node.listTasks()).length, 0)
 })
+test('work 任务在远端节点下载输入文件后才执行 worker 并附上文件清单', async t => {
+  const a = await startNode(t, 'workin-a', { acceptWorkflows: [] })
+  const b = await startNode(t, 'workin-b', { acceptWorkflows: [] })
+  await connectAll(t, a, b)
+  let received = null
+  b.node.fitAssessor = async () => ({ verdict: 'local' })
+  b.node.workRunner = async work => { received = work; return { summary: '远端完成', artifacts: [] } }
+  const created = await a.node.createTask({
+    title: '带附件的通用任务', description: '读取输入文件并总结', workflow: 'work', mode: 'network',
+    attachments: [
+      { name: 'notes.txt', mimeType: 'text/plain', data: Buffer.from('第一份输入') },
+      { name: 'payload.bin', data: Buffer.from([1, 2, 3, 4]) },
+    ],
+  })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 8000 })
+  assert.equal(task.status, 'succeeded', JSON.stringify(task.error))
+  assert.equal(task.attempt.grantedNodeId, b.node.nodeId)
+  assert.ok(received, 'worker 必须收到 work 输入')
+  assert.equal(received.inputs.length, 2)
+  const notes = received.inputs.find(item => item.name === 'notes.txt')
+  assert.ok(notes)
+  assert.equal(notes.mediaType, 'text/plain')
+  assert.equal(notes.size, Buffer.byteLength('第一份输入'))
+  const remoteInputDir = join(b.node.rootDir, 'remote', a.node.nodeId, created.taskId, 'input')
+  assert.equal(notes.path, join(remoteInputDir, notes.fileId + '.txt'))
+  assert.equal(await exists(join(remoteInputDir, notes.fileId + '.txt')), true)
+  assert.equal((await readFile(notes.path)).toString(), '第一份输入')
+  const payload = received.inputs.find(item => item.name === 'payload.bin')
+  assert.ok(payload)
+  assert.equal(payload.mediaType, 'application/octet-stream')
+  assert.deepEqual([...await readFile(payload.path)], [1, 2, 3, 4])
+  const receivedView = b.node.getTask(created.taskId)
+  assert.equal(receivedView.files.filter(file => file.role === 'input').length, 2)
+})
+
+test('本机 work 任务输入清单指向任务输入目录内文件', async t => {
+  const a = await startNode(t, 'worklocal-a', { acceptWorkflows: [] })
+  let received = null
+  a.node.workRunner = async work => { received = work; return { summary: '本机完成', artifacts: [] } }
+  const created = await a.node.createTask({ title: '本机附件任务', description: '读取附件', attachments: [{ name: 'a.md', mimeType: 'text/markdown', data: Buffer.from('# hi') }] })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 4000 })
+  assert.equal(task.status, 'succeeded', JSON.stringify(task.error))
+  assert.equal(received.inputs.length, 1)
+  assert.equal(received.inputs[0].name, 'a.md')
+  assert.equal(received.inputs[0].size, 4)
+  assert.ok(received.inputs[0].path.endsWith(join('input', received.inputs[0].fileId + '.md')))
+  assert.equal((await readFile(received.inputs[0].path)).toString(), '# hi')
+})
+
+test('无附件 work 任务不受输入下载影响，清单为空', async t => {
+  const a = await startNode(t, 'workplain-a', { acceptWorkflows: [] })
+  const b = await startNode(t, 'workplain-b', { acceptWorkflows: [] })
+  await connectAll(t, a, b)
+  let received = null
+  b.node.fitAssessor = async () => ({ verdict: 'local' })
+  b.node.workRunner = async work => { received = work; return { summary: '远端完成', artifacts: [] } }
+  const created = await a.node.createTask({ title: '普通远端任务', description: '没有附件', workflow: 'work', mode: 'network' })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 8000 })
+  assert.equal(task.status, 'succeeded', JSON.stringify(task.error))
+  assert.deepEqual(received.inputs, [])
+  const remoteView = b.node.getTask(created.taskId)
+  assert.deepEqual(remoteView.files, [])
+})
+
+test('远端输入下载失败时 work 任务失败且 worker 不执行', async t => {
+  const a = await startNode(t, 'workdlfail-a', { acceptWorkflows: [] })
+  const b = await startNode(t, 'workdlfail-b', { acceptWorkflows: [] })
+  await connectAll(t, a, b)
+  let ran = false
+  b.node.fitAssessor = async () => ({ verdict: 'local' })
+  b.node.workRunner = async () => { ran = true; return { summary: '不应执行' } }
+  const originalFetchB = b.node.fetchImpl
+  b.node.fetchImpl = async (url, init) => {
+    const text = String(url)
+    if ((!init || (init.method || 'GET') === 'GET') && text.includes('/api/node/v1/tasks/') && text.includes('/files/')) return new Response('boom', { status: 500 })
+    return originalFetchB(url, init)
+  }
+  const created = await a.node.createTask({ title: '输入下载失败', description: '远端取不到输入', workflow: 'work', mode: 'network', attachments: [{ name: 'x.txt', mimeType: 'text/plain', data: Buffer.from('abc') }] })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 8000 })
+  assert.equal(task.status, 'failed')
+  assert.equal(task.error.code, 'INPUT_DOWNLOAD_FAILED')
+  assert.equal(ran, false, '缺文件时不得执行 worker')
+})
+
+test('远端输入内容被篡改时按校验失败终止且不执行 worker', async t => {
+  const a = await startNode(t, 'worktamper-a', { acceptWorkflows: [] })
+  const b = await startNode(t, 'worktamper-b', { acceptWorkflows: [] })
+  await connectAll(t, a, b)
+  let ran = false
+  b.node.fitAssessor = async () => ({ verdict: 'local' })
+  b.node.workRunner = async () => { ran = true; return { summary: '不应执行' } }
+  const originalFetchB = b.node.fetchImpl
+  b.node.fetchImpl = async (url, init) => {
+    const text = String(url)
+    if ((!init || (init.method || 'GET') === 'GET') && text.includes('/api/node/v1/tasks/') && text.includes('/files/')) return new Response('tampered-bytes', { status: 200 })
+    return originalFetchB(url, init)
+  }
+  const created = await a.node.createTask({ title: '输入被篡改', description: '校验必须失败', workflow: 'work', mode: 'network', attachments: [{ name: 'x.txt', mimeType: 'text/plain', data: Buffer.from('abc') }] })
+  const task = await a.node.waitForTask(created.taskId, { timeoutMs: 8000 })
+  assert.equal(task.status, 'failed')
+  assert.equal(task.error.code, 'INPUT_HASH_MISMATCH')
+  assert.equal(ran, false)
+  const remoteDir = join(b.node.rootDir, 'remote', a.node.nodeId, created.taskId, 'input')
+  assert.equal(await exists(remoteDir), true)
+})

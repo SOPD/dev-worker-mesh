@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildWorkPrompt, cannotHandleReason, createDshWorkRunner, sanitizeWorkSummary } from '../lib/dsh-work-runner.mjs'
+import { buildFlowNodePrompt, buildWorkPrompt, cannotHandleReason, createDshWorkRunner, sanitizeWorkSummary } from '../lib/dsh-work-runner.mjs'
 
 test('通用任务提示包含任务描述、Git 仓库地址与不能完成时的返回约定', () => {
   const prompt = buildWorkPrompt({
@@ -274,4 +274,35 @@ test('runner 将 work.schedulingGuidance 固定值传入简报', async () => {
   assert.equal(harness.prompts.length, 1)
   assert.match(harness.prompts[0], /调度许可（仅声明）：/)
   assert.equal(harness.prompts[0].includes('调度许可（自动推断）：'), false)
+})
+test('任务提示列出输入文件清单与可访问路径但不含文件内容', () => {
+  const prompt = buildWorkPrompt({
+    title: '分析日志', description: '读取附件并总结', ...workDirs,
+    inputs: [
+      { name: 'app.log', mediaType: 'text/plain', size: 2048, path: 'C:\\tmp\\inputs\\abc.log' },
+      { name: 'data.bin', mediaType: 'application/octet-stream', size: 10, path: '/srv/inputs/data.bin' },
+    ],
+  })
+  assert.match(prompt, /任务输入文件/)
+  assert.match(prompt, /内容不在本提示中/)
+  assert.match(prompt, /- app\.log \[text\/plain\]（2048 字节）：C:\\tmp\\inputs\\abc\.log/)
+  assert.match(prompt, /- data\.bin \[application\/octet-stream\]（10 字节）：\/srv\/inputs\/data\.bin/)
+  const without = buildWorkPrompt({ title: 't', description: 'd', ...workDirs })
+  assert.equal(without.includes('任务输入文件'), false)
+})
+
+test('flow 节点提示同样列出输入清单，无输入时模板不变', () => {
+  const node = { name: '构建', task: '构建产物', outcomes: [{ label: '成功', next: {} }] }
+  const withInputs = buildFlowNodePrompt(node, { work: { ...workDirs, inputs: [{ name: 'cfg.json', mediaType: 'application/json', size: 8, path: '/in/cfg.json' }] }, isFirst: true })
+  assert.match(withInputs, /- cfg\.json \[application\/json\]（8 字节）：\/in\/cfg\.json/)
+  const plain = buildFlowNodePrompt(node, { work: workDirs, isFirst: true })
+  assert.equal(plain.includes('任务输入文件'), false)
+})
+
+test('runner 将输入清单带入送达的 worker 提示', async () => {
+  const harness = createCompactHarness()
+  const runner = createDshWorkRunner(harness.ctx, { resolveModel: () => ({ provider: 'provider-a', model: 'model-a' }) })
+  await runner({ title: '打包', description: 'd', ...workDirs, inputs: [{ name: 'in.txt', mediaType: 'text/plain', size: 3, path: 'C:\\tmp\\inputs\\in.txt' }] })
+  assert.equal(harness.prompts.length, 1)
+  assert.match(harness.prompts[0], /- in\.txt \[text\/plain\]（3 字节）：C:\\tmp\\inputs\\in\.txt/)
 })

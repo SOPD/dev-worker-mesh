@@ -14,11 +14,17 @@ import { createDshWorkRunner } from './lib/dsh-work-runner.mjs'
 import { createDshFitAssessor } from './lib/dsh-fit-assessor.mjs'
 import { createDwmWorkspaceManager } from './lib/dwm-workspace.mjs'
 import { formatGlossaryLines } from './lib/mesh-briefing.mjs'
+import { NodeAuditLog } from './lib/audit.mjs'
 
 export const name = 'dsh-dev-worker-mesh'
 export const inject = ['tools']
 
 const RPC_ENDPOINT = 'dsh-dev-worker-mesh'
+const PANEL_ACTOR = { via: 'dsh-tab', principal: 'node-operator' }
+
+function auditRpc(auditLog, action, params) {
+  try { auditLog?.audit?.(PANEL_ACTOR, action, { params }) } catch {}
+}
 
 function textTool(name, description, properties, required, execute) {
   return {
@@ -154,9 +160,13 @@ export async function apply(ctx, _config = {}) {
     localContextProvider,
   })
   const taskCenter = new TaskCenter({ nodeService, logger })
+  const auditLog = new NodeAuditLog({ rootDir: nodeService.rootDir, logger })
+  await auditLog.init()
   const webServer = new WebTaskServer({
     nodeService,
     logger,
+    auditLog,
+    nodeConfiguration,
     getPassphrase: () => nodeConfiguration.getAccessToken(),
     canBypassAccess: req => nodeConfiguration.isLocalRequestAllowed(req),
     requirePassphrase: true,
@@ -242,7 +252,7 @@ export async function apply(ctx, _config = {}) {
           }
           let result
           try {
-            const value = await dispatchRpc(call.method, call.payload, { webServer, nodeService, taskCenter, nodeConfiguration })
+            const value = await dispatchRpc(call.method, call.payload, { webServer, nodeService, taskCenter, nodeConfiguration, auditLog })
             result = rpcOk(value)
           } catch (error) {
             result = rpcFailure(error?.code ?? 'bugfix/internal', error?.message ?? String(error))
@@ -264,6 +274,7 @@ export async function apply(ctx, _config = {}) {
 
   ctx.effect(() => () => {
     return Promise.all([
+      auditLog.drain().catch(error => logger.warn?.(`[dsh-dev-worker-mesh] 等待审计写入失败：${error?.message || error}`)),
       webServer.stop().catch(error => logger.warn?.(`[dsh-dev-worker-mesh] 关闭任务中心失败：${error?.message || error}`)),
       nodeService.dispose().catch(error => logger.warn?.(`[dsh-dev-worker-mesh] 关闭节点服务失败：${error?.message || error}`)),
     ]).then(() => undefined)
@@ -272,61 +283,121 @@ export async function apply(ctx, _config = {}) {
   logger.info?.(`[dsh-dev-worker-mesh] 已加载，数据目录 ${rootDir}；节点 ${nodeService.nodeId}，监听 ${nodeService.config().host}:${nodeService.config().port}`)
 }
 
-export async function dispatchRpc(method, payload, { webServer, nodeService, taskCenter, nodeConfiguration } = {}) {
+export async function dispatchRpc(method, payload, { webServer, nodeService, taskCenter, nodeConfiguration, auditLog } = {}) {
   switch (method) {
-    case 'node.task.submit':
-      return nodeService.createTask(payload)
+    case 'node.task.submit': {
+      const task = await nodeService.createTask(payload)
+      auditRpc(auditLog, 'task.submit', { taskId: task?.taskId })
+      return task
+    }
     case 'nodeConfiguration.get':
       return nodeConfiguration.nodeView()
-    case 'nodeConfiguration.save':
-      return nodeConfiguration.saveDesired(payload.config, { expectedRevision: payload.expectedRevision })
-    case 'nodeConfiguration.check':
-      return nodeConfiguration.checkNode({ confirmWriteActions: payload?.confirmWriteActions === true })
-    case 'nodeConfiguration.apply':
-      return nodeConfiguration.apply({ expectedRevision: payload.expectedRevision })
+    case 'nodeConfiguration.check': {
+      const check = await nodeConfiguration.checkNode({ config: payload?.config, confirmWriteActions: payload?.confirmWriteActions === true })
+      auditRpc(auditLog, 'config.check', { ok: check?.ok === true, canStart: check?.canStart === true, confirmWriteActions: payload?.confirmWriteActions === true, candidate: payload?.config !== undefined && payload?.config !== null })
+      return check
+    }
+    case 'nodeConfiguration.confirm': {
+      const view = await nodeConfiguration.confirmConfig({ config: payload?.config, expectedRevision: payload?.expectedRevision })
+      auditRpc(auditLog, 'config.confirm', { revision: view?.applied?.revision ?? null, expectedRevision: payload?.expectedRevision ?? null })
+      return view
+    }
     case 'nodeConfiguration.rotateToken':
-      return nodeConfiguration.rotateAccessToken().then(result => { webServer.sessions.clear(); return result })
+      return nodeConfiguration.rotateAccessToken().then(result => {
+        webServer.sessions.clear()
+        auditRpc(auditLog, 'token.rotate', { rotated: true })
+        return result
+      })
+    case 'nodeConfiguration.revealToken': {
+      const token = await nodeConfiguration.getAccessToken()
+      if (!token) throw Object.assign(new Error('尚未生成访问口令。'), { code: 'ACCESS_TOKEN_MISSING' })
+      auditRpc(auditLog, 'token.reveal', { viewed: true })
+      return { token }
+    }
     case 'nodeLink.reveal': {
       const token = await nodeConfiguration.getLinkToken()
       if (!token) throw Object.assign(new Error('尚未生成节点互联口令。'), { code: 'LINK_TOKEN_MISSING' })
+      auditRpc(auditLog, 'link.reveal', { viewed: true })
       return { token }
     }
-    case 'nodeLink.rotate':
-      return nodeConfiguration.rotateLinkToken()
+    case 'nodeLink.rotate': {
+      const result = await nodeConfiguration.rotateLinkToken()
+      auditRpc(auditLog, 'link.rotate', { rotated: true })
+      return result
+    }
     case 'nodePeers.list':
       return { peers: await nodeService.peersView() }
-    case 'nodePeers.add':
-      return { peer: await nodeService.addPeer(payload.baseUrl, payload.linkToken) }
-    case 'nodePeers.test':
-      return { peer: await nodeService.testPeer(payload.nodeId) }
-    case 'nodePeers.remove':
-      return nodeService.removePeer(payload.nodeId)
+    case 'nodePeers.add': {
+      const peer = await nodeService.addPeer(payload.baseUrl, payload.linkToken)
+      auditRpc(auditLog, 'peer.add', { nodeId: peer?.nodeId ?? null })
+      return { peer }
+    }
+    case 'nodePeers.test': {
+      const peer = await nodeService.testPeer(payload.nodeId)
+      auditRpc(auditLog, 'peer.test', { nodeId: payload?.nodeId ?? null, status: peer?.status ?? null })
+      return { peer }
+    }
+    case 'nodePeers.remove': {
+      const result = await nodeService.removePeer(payload.nodeId)
+      auditRpc(auditLog, 'peer.remove', { nodeId: payload?.nodeId ?? null })
+      return result
+    }
     case 'nodePeers.discover':
       return { peer: await nodeService.discoverPeer(payload.nodeId) }
     case 'nodeBlocks.list':
       return nodeService.listBlocks()
-    case 'nodeBlocks.add':
-      return nodeService.addBlock(payload)
-    case 'nodeBlocks.remove':
-      return nodeService.removeBlock(payload)
-    case 'nodeConfiguration.resourceSecret.set':
-      return nodeConfiguration.setResourceSecret(payload.resourceId, payload.value)
-    case 'nodeConfiguration.resourceSecret.remove':
-      return nodeConfiguration.removeResourceSecret(payload.resourceId)
-    case 'nodeConfiguration.resource.check':
-      return nodeConfiguration.checkResource(payload.resourceId, { confirmWriteActions: payload?.confirmWriteActions === true })
+    case 'nodeBlocks.add': {
+      const result = await nodeService.addBlock(payload)
+      auditRpc(auditLog, 'block.add', { kind: payload?.kind ?? null, target: payload?.value ?? null })
+      return result
+    }
+    case 'nodeBlocks.remove': {
+      const result = await nodeService.removeBlock(payload)
+      auditRpc(auditLog, 'block.remove', { kind: payload?.kind ?? null, target: payload?.value ?? null })
+      return result
+    }
+    case 'nodeConfiguration.resourceSecret.set': {
+      const result = await nodeConfiguration.setResourceSecret(payload.resourceId, payload.value)
+      auditRpc(auditLog, 'resource.secret.set', { resourceId: payload?.resourceId ?? null })
+      return result
+    }
+    case 'nodeConfiguration.resourceSecret.remove': {
+      const result = await nodeConfiguration.removeResourceSecret(payload.resourceId)
+      auditRpc(auditLog, 'resource.secret.remove', { resourceId: payload?.resourceId ?? null })
+      return result
+    }
+    case 'nodeConfiguration.resource.check': {
+      const result = await nodeConfiguration.checkResource(payload.resourceId, { confirmWriteActions: payload?.confirmWriteActions === true })
+      auditRpc(auditLog, 'resource.check', { resourceId: payload?.resourceId ?? null, status: result?.status ?? null })
+      return result
+    }
     case 'workflows.list':
       return nodeConfiguration.workflowsView()
-    case 'workflow.save':
-      return nodeConfiguration.saveWorkflow(payload.workflow, { expectedRevision: payload.expectedRevision })
-    case 'workflow.check':
-      return nodeConfiguration.checkWorkflow(payload.id, { confirmWriteActions: payload?.confirmWriteActions === true })
-    case 'workflow.publish':
-      return nodeConfiguration.publishWorkflow(payload.id)
-    case 'workflow.archive':
-      return nodeConfiguration.archiveWorkflow(payload.id)
-    case 'workflow.compose':
-      return nodeConfiguration.composeWorkflow(payload.description)
+    case 'workflow.save': {
+      const view = await nodeConfiguration.saveWorkflow(payload.workflow, { expectedRevision: payload.expectedRevision })
+      auditRpc(auditLog, 'workflow.save', { workflowId: view?.id ?? null, revision: view?.draft?.revision ?? null })
+      return view
+    }
+    case 'workflow.check': {
+      const view = await nodeConfiguration.checkWorkflow(payload.id, { confirmWriteActions: payload?.confirmWriteActions === true })
+      auditRpc(auditLog, 'workflow.check', { workflowId: payload?.id ?? null })
+      return view
+    }
+    case 'workflow.publish': {
+      const view = await nodeConfiguration.publishWorkflow(payload.id)
+      auditRpc(auditLog, 'workflow.publish', { workflowId: view?.id ?? payload?.id ?? null, revision: view?.published?.revision ?? null })
+      return view
+    }
+    case 'workflow.archive': {
+      const view = await nodeConfiguration.archiveWorkflow(payload.id)
+      auditRpc(auditLog, 'workflow.archive', { workflowId: payload?.id ?? null })
+      return view
+    }
+    case 'workflow.compose': {
+      const result = await nodeConfiguration.composeWorkflow(payload.description)
+      auditRpc(auditLog, 'workflow.compose', { draftName: result?.draft?.name ?? null })
+      return result
+    }
     case 'tasks.list':
       return taskCenter.list(payload)
     case 'tasks.get':

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>设置 · dev-worker-mesh</title>
+  <link rel="stylesheet" href="/settings.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="masthead">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 36 36" width="24" height="24" fill="none" aria-hidden="true" focusable="false"><g stroke="currentColor" stroke-width="1.17" stroke-linecap="round"><line x1="15.46" y1="8.41" x2="5.46" y2="16.79"/><line x1="15.46" y1="8.41" x2="22.93" y2="17.07"/><line x1="5.46" y1="16.79" x2="15.69" y2="27.52"/><line x1="22.93" y1="17.07" x2="15.69" y2="27.52"/><line x1="22.93" y1="17.07" x2="30.53" y2="19.01"/><line x1="15.69" y1="27.52" x2="30.53" y2="19.01"/></g><g fill="currentColor"><circle cx="15.46" cy="8.41" r="2.45"/><circle cx="5.46" cy="16.79" r="2.46"/><circle cx="22.93" cy="17.07" r="2.47"/><circle cx="30.53" cy="19.01" r="2.47"/><circle cx="15.69" cy="27.52" r="2.53"/></g></svg></span>
+        <span>dev-worker-mesh</span>
+      </div>
+      <div class="masthead-side">
+        <a class="icon-btn" href="/tasks">任务中心</a>
+        <span class="eyebrow">设置</span>
+        <span class="connection" id="connection-state"><span class="conn-dot" aria-hidden="true"></span><span id="connection-text">连接中…</span></span>
+      </div>
+    </header>
+
+    <section id="token-banner" class="secret-banner" hidden>
+      <p id="token-banner-hint" class="banner-hint"></p>
+      <code id="token-value" class="secret-value"></code>
+      <div class="card-actions"><button id="token-copy" type="button" class="btn secondary">复制</button><button id="token-hide" type="button" class="btn secondary">隐藏口令</button><button id="token-back" type="button" class="btn primary" hidden>已保存，前往登录</button></div>
+    </section>
+
+    <section id="login-view" class="login-card" hidden>
+      <h1>节点设置</h1>
+      <p class="lead">输入节点访问口令，管理安全与网络设置。</p>
+      <form id="login-form">
+        <label for="passphrase">访问口令</label>
+        <input id="passphrase" type="password" autocomplete="current-password">
+        <p id="login-error" class="form-error" hidden></p>
+        <div class="card-actions"><button id="login-button" type="submit" class="btn primary">登录</button></div>
+      </form>
+    </section>
+
+    <section id="app-view" hidden>
+      <div class="page-heading">
+        <div>
+          <h1>安全与网络设置</h1>
+          <p class="lead">本页改动直接作用于本节点，所有操作都会写入操作审计。</p>
+        </div>
+        <div class="heading-actions">
+          <button id="overview-refresh" type="button" class="btn secondary">刷新</button>
+          <button id="logout-button" type="button" class="btn secondary">登出</button>
+        </div>
+      </div>
+      <p id="global-message" class="notice" hidden></p>
+
+      <div id="listener-switched" class="switched-card" hidden>
+        <h2>监听地址变更已受理</h2>
+        <div id="listener-switched-body"></div>
+        <p class="hint">请用新地址重新登录。如果新地址无法访问，请用原地址打开本页，或在 DSH 的节点配置页修正监听设置。</p>
+      </div>
+
+      <div id="main-panels" class="panels">
+        <section id="overview-section" class="card">
+          <h2>概览</h2>
+          <div id="overview-body" class="overview-body"></div>
+        </section>
+
+        <section class="card">
+          <h2>监听地址与端口</h2>
+          <p class="hint">改动会让所有网页会话失效，并需要到新地址重新登录；不影响已关联节点之间的连接。</p>
+          <div id="listener-info" class="hint"></div>
+          <div class="field-row">
+            <div class="field"><label for="listener-host">监听地址</label><input id="listener-host" autocomplete="off" spellcheck="false"></div>
+            <div class="field field-sm"><label for="listener-port">监听端口</label><input id="listener-port" inputmode="numeric" autocomplete="off"></div>
+          </div>
+          <p id="listener-error" class="form-error" hidden></p>
+          <div class="card-actions"><button id="listener-submit" type="button" class="btn primary">保存并切换监听</button></div>
+          <div id="listener-confirm" class="confirm-box" hidden>
+            <p id="listener-confirm-text"></p>
+            <div class="card-actions"><button id="listener-confirm-ok" type="button" class="btn primary">确认切换</button><button id="listener-confirm-cancel" type="button" class="btn secondary">取消</button></div>
+          </div>
+        </section>
+
+        <section id="token-section" class="card">
+          <h2>访问口令</h2>
+      <p class="hint">访问口令用于人工网页登录；本机直连（127.0.0.1/localhost）按现有规则免口令。</p>
+          <div id="token-status" class="hint"></div>
+          <div class="card-actions"><button id="token-reveal" type="button" class="btn secondary">显示访问口令</button><button id="token-rotate" type="button" class="btn danger">轮换访问口令</button></div>
+          <div id="token-confirm" class="confirm-box" hidden>
+            <p id="token-confirm-text">轮换后当前所有网页会话立即失效，需要使用新口令重新登录。新口令会立即显示在页面顶部，隐藏后还可以用「显示访问口令」重新查看，每次查看都会写入操作审计。环回地址（本机 127.0.0.1/localhost）的访问按现有规则可免口令。</p>
+            <div class="card-actions"><button id="token-confirm-ok" type="button" class="btn danger">确认轮换</button><button id="token-confirm-cancel" type="button" class="btn secondary">取消</button></div>
+          </div>
+        </section>
+
+        <section id="link-section" class="card">
+          <h2>节点互联口令</h2>
+          <p class="hint">互联口令用于节点关联与节点协议鉴权，不会进入对话或审计。</p>
+          <div id="link-status" class="hint"></div>
+          <div class="card-actions"><button id="link-reveal" type="button" class="btn secondary">显示互联口令</button><button id="link-rotate" type="button" class="btn danger">轮换互联口令</button></div>
+          <div id="link-confirm" class="confirm-box" hidden>
+            <p id="link-confirm-text">轮换互联口令不会删除已有节点关联与凭据，但向对端节点发起新关联时需要提供新口令。</p>
+            <div class="card-actions"><button id="link-confirm-ok" type="button" class="btn danger">确认轮换</button><button id="link-confirm-cancel" type="button" class="btn secondary">取消</button></div>
+          </div>
+          <div id="link-result" class="secret-box" hidden>
+            <p class="hint">口令只显示在当前页面，离开或隐藏后不再可见。</p>
+            <code id="link-value" class="secret-value"></code>
+            <div class="card-actions"><button id="link-copy" type="button" class="btn secondary">复制</button><button id="link-hide" type="button" class="btn secondary">隐藏</button></div>
+          </div>
+        </section>
+
+        <section id="peers-section" class="card">
+          <h2>节点关联</h2>
+          <div id="peers-list" class="rows"></div>
+          <div id="peers-empty" class="hint" hidden>还没有关联节点。</div>
+          <div class="field-row">
+            <div class="field"><label for="peer-baseurl">对方节点地址</label><input id="peer-baseurl" placeholder="http://192.168.1.20:4780" autocomplete="off" spellcheck="false"></div>
+            <div class="field"><label for="peer-linktoken">互联口令</label><input id="peer-linktoken" type="password" autocomplete="new-password"></div>
+          </div>
+          <p id="peer-error" class="form-error" hidden></p>
+          <div class="card-actions"><button id="peer-add" type="button" class="btn primary">添加关联</button></div>
+        </section>
+
+        <section id="blocks-section" class="card">
+          <h2>入站屏蔽</h2>
+          <p class="hint">屏蔽只拦截节点协议请求；不删除已有关联，也不影响对方的人工网页访问。</p>
+          <div id="blocks-list" class="rows"></div>
+          <div id="blocks-empty" class="hint" hidden>没有屏蔽条目。</div>
+          <div class="field-row">
+            <div class="field field-sm"><label for="block-kind">屏蔽对象</label><select id="block-kind"><option value="ip">IP 地址</option><option value="nodeId">节点 ID</option></select></div>
+            <div class="field"><label for="block-value">值</label><input id="block-value" placeholder="192.168.1.20" autocomplete="off" spellcheck="false"></div>
+          </div>
+          <p id="block-error" class="form-error" hidden></p>
+          <div class="card-actions"><button id="block-add" type="button" class="btn primary">添加屏蔽</button></div>
+        </section>
+
+       <section id="audit-section" class="card">
+         <h2>操作审计</h2>
+          <p class="hint">最新在前；审计只记录动作与安全字段，不含口令或凭据值。</p>
+          <div id="audit-list" class="rows"></div>
+          <div id="audit-empty" class="hint" hidden>还没有审计记录。</div>
+         <div class="card-actions"><button id="audit-more" type="button" class="btn secondary" hidden>加载更多</button></div>
+       </section>
+     </div>
+   </section>
+
+    <footer>dsh-dev-worker-mesh · 节点间通信未加密，仅限可信网络使用。</footer>
+  </main>
+  <script src="/settings.js" defer></script>
+</body>
+</html>

@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
       const timer = setTimeout(() => controller.abort(), 60000)
       try {
         const result = await connection.rpc.call('/api', ENDPOINT, { method, payload }, controller.signal)
-        if (!result?.ok) throw new Error(result?.error?.message || '请求失败')
+      if (!result?.ok) { const failure = new Error(result?.error?.message || '请求失败'); failure.code = result?.error?.code; throw failure }
         return result.value
       } catch (error) {
         if (error?.name === 'AbortError') throw new Error('请求超时，请稍后重试')
@@ -894,6 +894,7 @@ window.__ModuleLoader__.load({
       const [view, setView] = useState(null)
       const [draft, setDraft] = useState(null)
       const [busy, setBusy] = useState(false)
+      const [checkInfo, setCheckInfo] = useState(null)
       const [secrets, setSecrets] = useState({})
       const [token, setToken] = useState('')
       const [peers, setPeers] = useState([])
@@ -910,7 +911,10 @@ window.__ModuleLoader__.load({
       const load = useCallback(async () => {
         try {
           const [next, peerResult, blockResult] = await Promise.all([rpc('nodeConfiguration.get'), rpc('nodePeers.list'), rpc('nodeBlocks.list')])
-          setView(next); setDraft(clone(next.desired))
+          const desired = clone(next.desired)
+          setView(next); setDraft(desired)
+          setCheckInfo(next.check ? { key: JSON.stringify(desired), check: next.check } : null)
+          setToken('')
           setPeers(Array.isArray(peerResult?.peers) ? peerResult.peers : [])
           setBlocks(Array.isArray(blockResult?.blocks) ? blockResult.blocks : [])
         } catch (error) { setError(error.message) }
@@ -926,36 +930,41 @@ window.__ModuleLoader__.load({
       if (!view || !draft) return h('div', { className: 'bp-card bp-empty' }, '正在读取节点配置…')
       const dirty = JSON.stringify(draft) !== JSON.stringify(view.desired)
       const status = view.status || {}
-      const statusTone = status.state === 'ready' ? 'ok' : status.state === 'degraded' ? 'warn' : 'bad'
+      const statusTone = status.state === 'ready' ? 'ok' : status.state === 'degraded' ? 'warn' : status.state === 'unchecked' ? 'info' : 'bad'
       const models = Array.isArray(view.modelCatalog?.models) ? view.modelCatalog.models : []
       const providers = [...new Set(models.map(item => item.provider))]
       const fixedModels = models.filter(item => item.provider === draft.model.provider)
       const linkUrls = [...new Set([...(view?.listener?.urls || []), view?.listener?.localUrl].filter(Boolean))]
-      const checkCurrent = Boolean(view.check && view.check.revision === draft.revision)
       const appliedCurrent = view.applied?.revision !== undefined && view.applied?.revision === view.desired?.revision
       const writeConfirmOptions = { title: '确认真实写入验证', message: WRITE_CONFIRM_WARNING, confirmLabel: '确认并继续', tone: 'danger' }
-      const saveDraft = async () => {
-        const result = await rpc('nodeConfiguration.save', { config: draft, expectedRevision: draft.revision })
-        setView(result); setDraft(clone(result.desired)); return result
+      const applyView = (next, message) => {
+        const desired = clone(next.desired)
+        setView(next); setDraft(desired)
+        setCheckInfo(next.check ? { key: JSON.stringify(desired), check: next.check } : null)
+        if (message) notify(message)
       }
-      const saveAndCheck = async () => {
-        const needsWriteConfirm = resourcesNeedWriteConfirm(draft.resources)
+      const checkNow = async () => {
+        const snapshot = clone(draft)
+        const needsWriteConfirm = resourcesNeedWriteConfirm(snapshot.resources)
         if (needsWriteConfirm && !(await confirm(writeConfirmOptions))) return
         setError(''); setBusy(true)
         try {
-          await saveDraft()
-          const check = await rpc('nodeConfiguration.check', needsWriteConfirm ? { confirmWriteActions: true } : {})
-          const current = await rpc('nodeConfiguration.get')
-          setView(current); setDraft(clone(current.desired))
-          notify(check.canStart ? (check.ok ? '自检通过，可应用。' : '部分能力受限，可应用。') : '自检未通过，不能应用。')
+          const check = await rpc('nodeConfiguration.check', needsWriteConfirm ? { config: snapshot, confirmWriteActions: true } : { config: snapshot })
+          setCheckInfo({ key: JSON.stringify(snapshot), check })
+          notify(check.ok ? '自检通过。' : '自检完成，存在提示，可查看结果。')
         } catch (error) { setError(error.message) } finally { setBusy(false) }
       }
-      const apply = async () => {
+      const confirmApply = async () => {
         setError(''); setBusy(true)
         try {
-          const result = await rpc('nodeConfiguration.apply', { expectedRevision: draft.revision })
-          setView(result); setDraft(clone(result.desired)); notify('节点配置已生效。')
-        } catch (error) { setError(error.message) } finally { setBusy(false) }
+          const result = await rpc('nodeConfiguration.confirm', { config: draft, expectedRevision: draft.revision })
+          applyView(result, '节点配置已生效。')
+        } catch (error) {
+          setError(error.message)
+          if (error.code === 'NODE_APPLY_FAILED') {
+            try { applyView(await rpc('nodeConfiguration.get')) } catch {}
+          }
+        } finally { setBusy(false) }
       }
       const toggleGrant = (resource, action, enabled) => change(next => {
         const target = next.resources.find(item => item.id === resource.id)
@@ -980,10 +989,17 @@ window.__ModuleLoader__.load({
         notify('凭据已保存，不回显。')
       })
       const removeSecret = resource => act(async () => { await rpc('nodeConfiguration.resourceSecret.remove', { resourceId: resource.id }); notify('凭据已移除。') })
+      const revealAccessToken = async () => {
+        if (busy) return
+        if (token) { setToken(''); return }
+        setError(''); setBusy(true)
+        try { const result = await rpc('nodeConfiguration.revealToken'); setToken(result.token || '') }
+        catch (error) { setError(error.message) } finally { setBusy(false) }
+      }
       const rotate = async () => {
         if (busy) return
         setError(''); setBusy(true)
-        try { const result = await rpc('nodeConfiguration.rotateToken'); setToken(result.token); notify('访问口令已轮换，仅显示一次。') }
+        try { const result = await rpc('nodeConfiguration.rotateToken'); setToken(result.token); notify('访问口令已轮换，此处将一直显示到手动隐藏或重新读取。') }
         catch (error) { setError(error.message) } finally { setBusy(false) }
       }
       const copyToClipboard = async (text, message) => {
@@ -1097,53 +1113,38 @@ window.__ModuleLoader__.load({
         setExpandedResources(current => { const next = { ...current }; delete next[id]; return next })
       }
       const toggleResourceExpanded = id => setExpandedResources(current => ({ ...current, [id]: !current[id] }))
-      let cycle = 'applied'
-      if (dirty) cycle = 'dirty'
-      else if (!appliedCurrent && !checkCurrent) cycle = 'unchecked'
-      else if (!appliedCurrent && view.check?.canStart !== true) cycle = 'blocked'
-      else if (!appliedCurrent) cycle = 'ready'
-      const cycleLabel = cycle === 'dirty' ? '有未保存的修改'
-        : cycle === 'unchecked' ? '等待自检'
-        : cycle === 'blocked' ? '自检未通过'
-        : cycle === 'ready' ? (view.check?.ok ? '可以应用' : '受限可应用')
-        : '配置已生效'
-      const cycleHint = cycle === 'dirty' ? '保存后运行自检并应用。'
-        : cycle === 'unchecked' ? '自检会检查目录、资源与模型。'
-        : cycle === 'blocked' ? ((view.check?.items || []).find(item => item.blocking)?.message || '修正后重新自检。')
-        : cycle === 'ready' ? '已保存，尚未应用。'
-        : '当前没有待应用的修改。'
-      const cycleTone = cycle === 'dirty' || cycle === 'unchecked' || cycle === 'blocked' ? (cycle === 'unchecked' ? 'warn' : cycle === 'blocked' ? 'bad' : 'warn') : 'ok'
-      const lifecycleBadge = cycle === 'dirty' ? '待保存' : cycle === 'unchecked' ? '待自检' : cycle === 'blocked' ? '自检未通过' : cycle === 'ready' ? (view.check?.ok ? '可应用' : '受限可应用') : '已应用'
-      const lifecycleActions = cycle === 'dirty'
-        ? [
-            h('button', { key: 'save', type: 'button', className: 'bp-btn', disabled: busy, onClick: () => act(saveDraft, '节点配置草稿已保存。') }, '保存草稿'),
-            h('button', { key: 'check', type: 'button', className: 'bp-btn primary', disabled: busy, onClick: saveAndCheck }, busy ? '正在检查…' : '保存并自检'),
-          ]
-        : cycle === 'unchecked'
-        ? [h('button', { key: 'check', type: 'button', className: 'bp-btn primary', disabled: busy, onClick: saveAndCheck }, busy ? '正在检查…' : '开始自检')]
-        : cycle === 'blocked'
-        ? [h('button', { key: 'check', type: 'button', className: 'bp-btn primary', disabled: busy, onClick: saveAndCheck }, busy ? '正在检查…' : '重新自检')]
-        : cycle === 'ready'
-        ? [
-            h('button', { key: 'recheck', type: 'button', className: 'bp-btn', disabled: busy, onClick: saveAndCheck }, busy ? '正在检查…' : '重新自检'),
-            h('button', { key: 'apply', type: 'button', className: 'bp-btn primary', disabled: busy || dirty || !checkCurrent || view.check?.canStart !== true, onClick: apply }, '应用配置'),
-          ]
-        : [h('button', { key: 'recheck', type: 'button', className: 'bp-btn', disabled: busy, onClick: saveAndCheck }, busy ? '正在检查…' : '重新自检')]
+      const draftKey = JSON.stringify(draft)
+      const checkFresh = checkInfo !== null && checkInfo.key === draftKey
+      const checkBadge = checkFresh ? (checkInfo.check?.ok === true
+        ? h(Badge, { tone: 'ok' }, '自检通过')
+        : h(Badge, { tone: 'bad' }, '自检未通过'))
+        : checkInfo || dirty ? h(Badge, { tone: 'bad' }, '设置已变更，需重新自检')
+        : h(Badge, { tone: 'info' }, '尚未自检')
+      const stageBadge = dirty ? '待确认' : appliedCurrent ? '已生效' : '待生效'
+      const stageTone = dirty || !appliedCurrent ? 'warn' : 'ok'
+      const stageLabel = dirty ? '有未确认的修改' : appliedCurrent ? '当前配置已生效。' : '上次确认未能生效，可重试。'
+      const stageHint = dirty ? '点击「确认并生效」后立即生效；自检只是可选提示。'
+        : appliedCurrent ? '自检只是提示，不影响生效与接任务。'
+        : '再次点击「确认并生效」即可重试；自检只是可选提示。'
+      const lifecycleActions = [
+        h('button', { key: 'confirm', type: 'button', className: 'bp-btn primary', disabled: busy || (!dirty && appliedCurrent), onClick: confirmApply }, busy ? '正在确认…' : '确认并生效'),
+        h('button', { key: 'check', type: 'button', className: 'bp-btn', disabled: busy, onClick: checkNow }, busy ? '正在检查…' : '自检'),
+      ]
       const lifecycle = h('div', { className: 'bp-lifecycle', role: 'status' },
         h('div', { className: 'bp-lifecycle-info' },
-          h(Badge, { tone: cycleTone }, lifecycleBadge),
+          h(Badge, { tone: stageTone }, stageBadge),
+          checkBadge,
           h('div', null,
-            h('div', { className: 'bp-lifecycle-text' }, cycleLabel),
-            h('span', { className: 'bp-lifecycle-hint', title: cycleHint }, cycleHint),
+            h('div', { className: 'bp-lifecycle-text' }, stageLabel),
+            h('span', { className: 'bp-lifecycle-hint', title: stageHint }, stageHint),
           ),
         ),
         h('div', { className: 'bp-lifecycle-actions' }, lifecycleActions),
       )
-      const checkBadge = h(Badge, { tone: view.check?.ok ? 'ok' : view.check?.canStart ? 'warn' : 'bad' }, view.check ? (view.check.ok ? '通过' : view.check.canStart ? '受限' : '未通过') : '未检查')
       const overviewSection = h('div', { className: 'bp-stack' },
         h(SectionCard, { title: '运行状态', description: status.message || '' },
           h('div', { className: 'bp-row' },
-            h(Badge, { tone: statusTone }, status.state === 'ready' ? '自检通过' : status.state === 'degraded' ? '受限可用' : '不可接任务'),
+            h(Badge, { tone: statusTone }, status.state === 'ready' ? '生效配置自检通过' : status.state === 'degraded' ? '生效配置自检有提示' : status.state === 'unchecked' ? '生效配置尚未自检' : '监听未运行'),
             h('span', { className: 'bp-hint' }, '生效修订 ' + (view.applied?.revision ?? 0) + (view.appliedAt ? ' · ' + fmtTime(view.appliedAt) : '')),
           ),
           h('dl', { className: 'bp-kv', style: { marginTop: '12px' } },
@@ -1155,19 +1156,25 @@ window.__ModuleLoader__.load({
             h('dt', null, '监听服务'), h('dd', null, view.listener ? (view.listener.running ? '正在监听 ' + view.applied.host + ':' + view.applied.port : (view.listener.error || '监听未启动')) : '由 DSH 启动时检查'),
           ),
         ),
-        h(SectionCard, { title: '最近自检', description: '检查目录、资源与模型。', actions: checkBadge },
-          view.check ? h('div', null,
-            (view.check.items || []).length === 0 ? h('p', { className: 'bp-hint', style: { margin: 0 } }, '没有发现问题。') : (view.check.items || []).map((item, index) => h('div', { key: index, className: 'bp-row', style: { alignItems: 'flex-start', marginTop: '6px' } },
+        h(SectionCard, { title: '最近自检', description: '检查目录、资源与模型，结果仅提示。' },
+          checkInfo?.check ? h('div', null,
+            (checkInfo.check.items || []).length === 0 ? h('p', { className: 'bp-hint', style: { margin: 0 } }, '没有发现问题。') : (checkInfo.check.items || []).map((item, index) => h('div', { key: index, className: 'bp-row', style: { alignItems: 'flex-start', marginTop: '6px' } },
               h(Badge, { tone: item.blocking ? 'bad' : item.severity === 'info' ? 'info' : 'warn' }, item.code),
               h('span', { style: { fontSize: '13px' } }, item.message),
             )),
-            h('p', { className: 'bp-hint' }, '检查时间 ' + fmtTime(view.check.checkedAt) + ' · 对应修订 ' + view.check.revision),
-            h('p', { className: 'bp-hint' }, view.check.canStart ? (view.check.ok ? '当前配置可以应用。' : '部分能力受限，可应用。') : '自检未通过，不能应用。'),
-          ) : h('p', { className: 'bp-hint', style: { margin: 0 } }, '尚未自检，可在上方开始。'),
+            h('p', { className: 'bp-hint' }, '检查时间 ' + fmtTime(checkInfo.check.checkedAt) + (checkFresh ? '' : '；此后设置已变更，需要重新自检。')),
+            h('p', { className: 'bp-hint' }, '自检是可选操作，结果只是提示，不影响生效配置或接收任务。'),
+          ) : h('p', { className: 'bp-hint', style: { margin: 0 } }, '尚未自检。自检是可选操作，结果只作为提示。'),
         ),
       )
       const connectionSection = h('div', { className: 'bp-stack' },
-        token ? h('div', { className: 'bp-banner ok', style: { marginBottom: 0 } }, h('strong', null, '新访问口令（仅显示一次）：'), h('div', { className: 'bp-mono', style: { wordBreak: 'break-all', marginTop: '6px' } }, token)) : null,
+        token ? h('div', { className: 'bp-banner ok', style: { marginBottom: 0 } },
+          h('strong', null, '访问口令：'),
+          h('div', { className: 'bp-mono', style: { wordBreak: 'break-all', marginTop: '6px' } }, token),
+          h('div', { className: 'bp-row', style: { marginTop: '8px' } },
+            h('button', { type: 'button', className: 'bp-btn sm', onClick: () => copyToClipboard(token, '访问口令已复制。').catch(error => setError(error.message)) }, '复制口令'),
+          ),
+        ) : null,
         h(SectionCard, { title: '节点互联' },
           h('div', { className: 'bp-setting' },
             h('div', { className: 'bp-setting-line' },
@@ -1275,10 +1282,11 @@ window.__ModuleLoader__.load({
               h('span', { className: 'bp-setting-title' }, '访问口令'),
               h('div', { className: 'bp-setting-control' },
                 h(Badge, { tone: view.tokenConfigured ? 'ok' : 'bad' }, view.tokenConfigured ? '已生成' : '缺少口令'),
+                h('button', { type: 'button', className: 'bp-btn sm', disabled: busy, onClick: revealAccessToken }, token ? '隐藏口令' : '显示口令'),
                 h('button', { type: 'button', className: 'bp-btn sm', disabled: busy, onClick: rotate }, '轮换口令'),
               ),
             ),
-            h('span', { className: 'bp-setting-hint' }, '口令不回显。'),
+            h('span', { className: 'bp-setting-hint' }, '口令默认隐藏，按需读取。'),
           ),
         ),
       )
@@ -1358,7 +1366,7 @@ window.__ModuleLoader__.load({
         ),
       )
       return h('div', { className: 'bp-node' },
-        h(PageHeader, { title: '节点配置', subtitle: '保存并自检后应用生效。' },
+        h(PageHeader, { title: '节点配置', subtitle: '确认后立即生效；自检只是提示。' },
           h('button', { type: 'button', className: 'bp-btn', disabled: busy, onClick: load }, '重新读取'),
         ),
         lifecycle,
@@ -1442,7 +1450,7 @@ window.__ModuleLoader__.load({
           const saved = await save()
           const check = await rpc('workflow.check', { id: saved.id, ...(needsWriteConfirm ? { confirmWriteActions: true } : {}) })
           await load(saved.id)
-          notify((check.ok ? '自检通过，可发布。' : '自检未通过，可查看结果。') + proposedNote())
+          notify((check.ok ? '自检通过。' : '自检完成，存在提示，可查看结果。') + proposedNote())
         } catch (error) { setError(error.message) } finally { setBusy(false) }
       }
       const publish = async () => {
@@ -1629,7 +1637,7 @@ window.__ModuleLoader__.load({
               description: record.published ? '已发布修订 ' + record.published.revision + '；自检可选。' : '尚未发布；自检可选。',
             },
               h('div', { className: 'bp-row' },
-                h(Badge, { tone: record.draftCheck?.ok ? 'ok' : record.draftCheck ? 'bad' : 'warn' }, record.draftCheck ? (record.draftCheck.ok ? '草稿自检通过' : '草稿自检未通过') : '草稿尚未检查'),
+                h(Badge, { tone: record.draftCheck?.ok ? 'ok' : (record.draftCheck?.blockers || []).some(item => item.advisory !== true) ? 'bad' : 'warn' }, record.draftCheck ? (record.draftCheck.ok ? '草稿自检通过' : (record.draftCheck.blockers || []).some(item => item.advisory !== true) ? '草稿存在结构问题' : '自检有提示') : '草稿尚未检查'),
                 record.published ? h(Badge, { tone: record.availability?.selfChecked ? 'ok' : '' }, record.availability?.selfChecked ? '发布修订已完成自检' : '发布修订未自检') : null,
               ),
               (record.draftCheck?.blockers || []).map((item, index) => h('div', { key: index, className: 'bp-banner err', style: { margin: '8px 0 0' } }, item.message)),

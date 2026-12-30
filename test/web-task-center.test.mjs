@@ -902,3 +902,34 @@ test('网页任务中心布局：设置行左标题右控件、底部单行 hint
   assert.equal(html.includes('onclick'), false)
   assert.equal(html.includes(' style="'), false, '不新增内联样式')
 })
+
+test('任务中心页头不再提供 Bot 页入口链接', async () => {
+  const html = await readFile(new URL('../lib/web/task-center.html', import.meta.url), 'utf8')
+  assert.equal(html.includes('href="/bot"'), false, '网页 Bot 页已删除，页头不再链接')
+})
+
+test('网页路由：/bot 与 /api/bot 已删除，任务中心、设置页与节点协议保持', async t => {
+  const h = await harness(t)
+  for (const path of ['/bot', '/bot.js', '/bot.css']) {
+    const response = await fetch(h.base + path)
+    assert.equal(response.status, 404, path + ' 不再提供网页 Bot')
+    assert.equal((await response.json()).error, '未找到页面')
+  }
+  const apiBot = await fetch(h.base + '/api/bot/threads')
+  assert.equal(apiBot.status, 404, '操作员 Bot API 已删除')
+  assert.equal((await apiBot.json()).error, '未找到页面')
+  assert.equal((await fetch(h.base + '/tasks')).status, 200, '任务中心页保持')
+  assert.equal((await fetch(h.base + '/settings')).status, 200, '设置页保持')
+  const node = await fetch(h.base + '/api/node/v1/identity')
+  assert.equal(node.status, 401, '节点协议仍由节点鉴权接管')
+  assert.equal((await node.json()).error.code, 'NODE_AUTH_INVALID')
+  const cookie = await login(h.base)
+  const status = await (await fetch(h.base + '/api/status', { headers: { cookie } })).json()
+  assert.deepEqual(status, { authenticated: true }, '登录状态不再携带 Bot 字段')
+})
+
+test('任务中心页头提供设置页入口链接', async () => {
+  const html = await readFile(new URL('../lib/web/task-center.html', import.meta.url), 'utf8')
+  assert.match(html, /<a class="icon-btn" href="\/settings">设置<\/a>/)
+  assert.equal(html.split('href="/settings"').length - 1, 1, '仅一个设置入口')
+})
