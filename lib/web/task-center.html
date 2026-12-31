@@ -56,6 +56,18 @@
         <form id="task-form" class="setting-form" novalidate>
           <div class="setting-row">
             <div class="setting-line">
+              <label class="setting-title" for="task-known-workflow">已知任务流</label>
+              <div class="setting-control">
+                <select id="task-known-workflow" name="knownWorkflow">
+                  <option value="">不指定（自动判断）</option>
+                </select>
+                <div id="task-workflow-info" class="workflow-info" hidden></div>
+              </div>
+            </div>
+            <p class="setting-hint">选择后自动填入节点与工作流。</p>
+          </div>
+          <div class="setting-row">
+            <div class="setting-line">
               <label class="setting-title" for="task-title">任务名称</label>
               <div class="setting-control">
                 <input id="task-title" name="title" type="text" maxlength="200" required autocomplete="off" placeholder="例如：检查源码">
@@ -67,7 +79,7 @@
             <div class="setting-line">
               <label class="setting-title" for="task-description">任务描述</label>
               <div class="setting-control">
-                <textarea id="task-description" name="description" rows="6" maxlength="20000" required placeholder="例如：重构登录页并补充测试"></textarea>
+                <textarea id="task-description" name="description" rows="6" maxlength="20000" placeholder="例如：重构登录页并补充测试"></textarea>
               </div>
             </div>
             <p class="setting-hint">说明目标、背景与验收标准。</p>
@@ -90,6 +102,7 @@
             </div>
             <p class="setting-hint">留空自动匹配；填写仅同名工作流。</p>
           </div>
+          <div id="task-template" class="template-block" hidden></div>
           <p id="composer-error" class="form-error composer-error" role="alert" hidden></p>
           <div class="form-actions">
             <button id="cancel-task" type="button" class="btn secondary">取消</button>

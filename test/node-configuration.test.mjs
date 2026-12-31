@@ -545,6 +545,60 @@ test('旧持久化记录残留的 templateId 不在工作流视图中回显，�
   assert.equal(config.state.workflows.records[draft.id].published.templateId, undefined, '已发布版本保持清理前发布时的形态')
 })
 
+test('工作流任务提示词模板：随草稿归一保存，未传保留，null 或空结构清除，发布冻结', async t => {
+  const { config } = await readyNode(t)
+  const template = { prompt: '在 {{branch}} 上完成修复', extra: '多余字段丢弃', inputs: [{ label: 'branch', hint: '目标分支', default: 'main', required: true }, { label: ' branch ', hint: 'trim 后重复' }, { label: '   ', hint: '空标签丢弃' }, '坏项', { label: 'mode', defaultValue: 'fast', default: 'slow', required: 'yes' }] }
+  const normalized = { prompt: '在 {{branch}} 上完成修复', inputs: [{ label: 'branch', hint: '目标分支', defaultValue: 'main', required: true }, { label: 'mode', hint: '', defaultValue: 'fast', required: false }] }
+  const saved = await config.saveWorkflow({ name: '带模板流程', description: '含发起模板', resources: ['source'], permissions: [{ resourceId: 'source', action: 'read', required: true }], taskPromptTemplate: template })
+  assert.deepEqual(saved.draft.taskPromptTemplate, normalized)
+  const kept = await config.saveWorkflow({ id: saved.id, name: '带模板流程改名' }, { expectedRevision: saved.draft.revision })
+  assert.deepEqual(kept.draft.taskPromptTemplate, normalized, '未传字段保留原模板')
+  const cleared = await config.saveWorkflow({ id: kept.id, taskPromptTemplate: null }, { expectedRevision: kept.draft.revision })
+  assert.equal(cleared.draft.taskPromptTemplate, null)
+  const junk = await config.saveWorkflow({ id: cleared.id, taskPromptTemplate: '不是对象' }, { expectedRevision: cleared.draft.revision })
+  assert.equal(junk.draft.taskPromptTemplate, null, '非法结构按清除处理')
+  const restored = await config.saveWorkflow({ id: junk.id, taskPromptTemplate: template }, { expectedRevision: junk.draft.revision })
+  assert.deepEqual(restored.draft.taskPromptTemplate, normalized)
+  const emptied = await config.saveWorkflow({ id: restored.id, taskPromptTemplate: { prompt: '   ', inputs: [{ label: '' }] } }, { expectedRevision: restored.draft.revision })
+  assert.equal(emptied.draft.taskPromptTemplate, null, '空结构与 null 一样清除')
+  const withTpl = await config.saveWorkflow({ id: emptied.id, taskPromptTemplate: { prompt: '发布时模板', inputs: [] } }, { expectedRevision: emptied.draft.revision })
+  const published = await config.publishWorkflow(withTpl.id)
+  assert.deepEqual(published.published.taskPromptTemplate, { prompt: '发布时模板', inputs: [] })
+  const resaved = await config.saveWorkflow({ id: withTpl.id, taskPromptTemplate: { prompt: '发布后草稿模板', inputs: [] } }, { expectedRevision: withTpl.draft.revision })
+  assert.deepEqual(resaved.draft.taskPromptTemplate, { prompt: '发布后草稿模板', inputs: [] })
+  const record = config.state.workflows.records[withTpl.id]
+  assert.deepEqual(record.published.taskPromptTemplate, { prompt: '发布时模板', inputs: [] }, '重发草稿不覆盖已发布模板')
+  const shown = (await config.workflowsView()).workflows.find(item => item.id === withTpl.id)
+  assert.deepEqual(shown.published.taskPromptTemplate, { prompt: '发布时模板', inputs: [] })
+  assert.deepEqual(shown.draft.taskPromptTemplate, { prompt: '发布后草稿模板', inputs: [] })
+  const withTemplateId = await config.saveWorkflow({ ...shown.draft, templateId: 'probe' }, { expectedRevision: resaved.draft.revision })
+  assert.equal(withTemplateId.draft.templateId, undefined, '新增字段不影响旧 templateId 丢弃语义')
+})
+
+test('任务提示词模板不进入执行计划、admit 结果与任务 work 快照', async t => {
+  const { config, root } = await readyNode(t)
+  const saved = await config.saveWorkflow({ name: '模板不外泄', description: '模板只辅助发起', resources: ['source'], permissions: [{ resourceId: 'source', action: 'read', required: true }], taskPromptTemplate: { prompt: '勿入执行', inputs: [{ label: 'branch', default: 'main' }] } })
+  await config.checkWorkflow(saved.id)
+  await config.publishWorkflow(saved.id)
+  const planned = config.planWorkflowForCaller({ callerNodeId: 'node-test', workflowName: '模板不外泄', explicit: true })
+  assert.equal(planned.ok, true)
+  assert.equal(JSON.stringify(planned.plan).includes('taskPromptTemplate'), false)
+  assert.equal(JSON.stringify(planned.plan).includes('勿入执行'), false)
+  const admitted = await config.admit({ workflowId: saved.id, mode: 'local' })
+  assert.equal(JSON.stringify(admitted).includes('taskPromptTemplate'), false)
+  assert.equal(JSON.stringify(admitted).includes('勿入执行'), false)
+  const node = new NodeService({ rootDir: join(root, 'tpl-leak-node') })
+  await node.init(); t.after(() => node.dispose())
+  node.workflowGate = input => config.admit(input)
+  node.workRunner = async () => ({ summary: '执行完成', artifacts: [] })
+  const task = await node.createTask({ title: '带模板工作流任务', description: '执行不应看到模板', workflowId: saved.id, mode: 'local' })
+  const done = await node.waitForTask(task.taskId)
+  assert.equal(done.status, 'succeeded')
+  const stored = JSON.parse(await readFile(join(node.tasksDir, task.taskId, 'task.json'), 'utf8'))
+  assert.equal(JSON.stringify(stored).includes('勿入执行'), false, '任务快照不携带模板文本')
+  assert.equal(JSON.stringify(stored).includes('taskPromptTemplate'), false, '任务快照不携带模板字段')
+})
+
 test('已发布工作流统一走通用 DSH Agent：固定修订、只带选中资源、不自动转发', async t => {
   const { config, root, repo } = await readyNode(t)
   const other = join(root, 'other-dir'); await mkdir(other, { recursive: true })
@@ -694,7 +748,7 @@ test('保存草稿把有效提案创建为节点资源并绑定真实 ID，重�
   assert.equal(created.kind, 'git')
   assert.equal(created.locator, 'https://example.com/repo.git')
   assert.equal(created.auth.method, 'token')
-  assert.equal(created.auth.username, 'bot')
+  assert.equal(created.auth.username, '', '令牌方式不保留用户名')
   assert.equal(created.auth.credentialRef, 'node-resource-' + newId)
   assert.deepEqual(created.ceiling.map(grant => grant.action), ['read', 'publish_branch'])
   assert.equal(config.state.node.applied.resources.some(resource => resource.id === newId), false)
@@ -771,8 +825,9 @@ test('提议资源未生效或自检失败也能发布；补凭据自检通过�
   const blockedAdmission = await config.admit({ workflowId: saved.id, mode: 'local' })
   assert.equal(blockedAdmission.selfChecked, false)
   assert.deepEqual(blockedAdmission.effectivePermissions, [])
-  await config.setResourceSecret(newId, 'deploy-token')
+  await config.confirmConfig({ config: config.state.node.desired, expectedRevision: config.state.node.desired.revision, resourceSecrets: { [newId]: 'deploy-token' } })
   assert.equal(secrets.values.get('node-resource-' + newId), 'deploy-token')
+  await config.checkNode()
   const resourceCheck = await config.checkResource(newId)
   assert.equal(resourceCheck.status, 'ok')
   const readyCheck = await config.checkWorkflow(saved.id)
@@ -799,7 +854,7 @@ test('生成输入不含凭据值与凭据引用', async t => {
   const check = await config.checkNode()
   assert.equal(check.resources.tokres.status, 'blocked')
   await config.apply({ expectedRevision: saved.desired.revision })
-  await config.setResourceSecret('tokres', 'super-secret-token-value')
+  await config.confirmConfig({ config: config.state.node.desired, expectedRevision: saved.desired.revision, resourceSecrets: { tokres: 'super-secret-token-value' } })
   await config.checkResource('tokres')
   await config.composeWorkflow('读取一下私有仓库')
   const inputText = JSON.stringify(captured)
@@ -1001,7 +1056,7 @@ test('localCapabilityContext 来自 applied 配置并暴露环境、资源与工
   const repoDir = join(root, 'repo')
   await mkdir(repoDir, { recursive: true })
   const view = await config.nodeView()
-  const saved = await config.saveDesired({
+  const candidate = {
     ...view.desired,
     name: '构建节点',
     description: '日常构建与打包',
@@ -1009,11 +1064,13 @@ test('localCapabilityContext 来自 applied 配置并暴露环境、资源与工
       { id: 'local-src', name: '源码', kind: 'local', locator: repoDir, auth: { method: 'none' }, ceiling: [{ action: 'read', scope: {} }] },
       { id: 'git-remote', name: '风控仓库', kind: 'git', locator: 'http://git.example/risk.git', auth: { method: 'token' }, ceiling: [{ action: 'read', scope: {} }] },
     ],
-  }, { expectedRevision: view.desired.revision })
-  await config.setResourceSecret('git-remote', 'git-secret-value-DoNotLeak')
+  }
+  const confirmed = await config.confirmConfig({ config: candidate, expectedRevision: view.desired.revision, resourceSecrets: { 'git-remote': 'git-secret-value-DoNotLeak' } })
+  assert.equal(confirmed.resourceSecrets['git-remote'].configured, true)
+  assert.equal(confirmed.resourceSecrets['git-remote'].revision, 1)
+  assert.equal(confirmed.resourceSecrets['local-src'].configured, false)
   const check = await config.checkNode()
   assert.equal(check.canStart, true)
-  await config.apply({ expectedRevision: saved.desired.revision })
   const flow = { name: '构建', task: '构建客户端', outcomes: [{ label: '完成', next: null, newSession: false }] }
   const draft = await config.saveWorkflow({ name: '打包流程', description: '构建并打包客户端', resources: ['local-src', 'git-remote'], permissions: [{ resourceId: 'local-src', action: 'read', required: true }], flow })
   await config.checkWorkflow(draft.id)
@@ -1351,4 +1408,133 @@ test('候选内容与 desired 一致时自检记录为该修订的权威检查',
   assert.equal(config.checkState(config.state.node.desired.revision)?.ok, true, '一致内容按权威检查写入修订')
   const after = await config.nodeView()
   assert.equal(after.check?.ok, true, '一致内容显示为当前配置已自检')
+})
+
+test('确认生效一步保存凭据：立即生效且视图与落盘无痕', async t => {
+  const commands = []
+  const { config, root, secrets } = await makeConfig(t, { extra: { commandRunner: async (cmd, args, opts) => { commands.push({ cmd, args, env: opts?.env || {} }); return { ok: true, stdout: 'refs', stderr: '' } } } })
+  const repo = join(root, 'repo'); await mkdir(repo, { recursive: true })
+  const view = await config.nodeView()
+  const candidate = { ...view.desired, resources: [
+    { id: 'plain', name: '本机目录', kind: 'local', locator: repo, auth: { method: 'none', username: '残留用户名' }, ceiling: [{ action: 'read', scope: {} }] },
+    { id: 'git-priv', name: '私有仓库', kind: 'git', locator: 'https://example.com/priv.git', auth: { method: 'basic', username: 'alice' }, ceiling: [{ action: 'read', scope: {} }] },
+  ] }
+  const confirmed = await config.confirmConfig({ config: candidate, expectedRevision: view.desired.revision, resourceSecrets: { 'git-priv': '  pw-for-alice-9137  ' } })
+  assert.equal(confirmed.applied.resources.find(r => r.id === 'git-priv').auth.username, 'alice')
+  assert.equal(confirmed.applied.resources.find(r => r.id === 'plain').auth.username, '', '无需登录资源清空用户名')
+  assert.equal(secrets.values.get('node-resource-git-priv'), 'pw-for-alice-9137')
+  assert.deepEqual(confirmed.resourceSecrets['git-priv'], { configured: true, revision: 1 })
+  assert.deepEqual(confirmed.resourceSecrets.plain, { configured: false, revision: 0 })
+  const viewText = JSON.stringify(confirmed)
+  assert.equal(viewText.includes('pw-for-alice-9137'), false, '返回视图不含凭据值')
+  assert.equal(viewText.includes('credentialRef'), false, '返回视图不含 credentialRef')
+  assert.equal((await readFile(join(root, 'configuration.json'), 'utf8')).includes('pw-for-alice-9137'), false, 'configuration.json 不含凭据值')
+  const checked = await config.checkResource('git-priv')
+  assert.equal(checked.status, 'ok')
+  const lsRemote = commands.find(call => call.args[0] === 'ls-remote')
+  assert.equal(lsRemote.env.GIT_CONFIG_KEY_0, 'http.extraHeader')
+  assert.equal(lsRemote.env.GIT_CONFIG_VALUE_0, `Authorization: Basic ${Buffer.from('alice:pw-for-alice-9137').toString('base64')}`)
+  assert.equal(JSON.stringify(await config.nodeView()).includes('pw-for-alice-9137'), false)
+})
+
+test('凭据事务：缺凭据被拒且零变更，换方式、切 none 与删资源都不留旧凭据', async t => {
+  const { config, secrets } = await makeConfig(t)
+  const view = await config.nodeView()
+  const gitRes = auth => ({ id: 'git-a', name: '仓库甲', kind: 'git', locator: 'https://example.com/a.git', auth, ceiling: [{ action: 'read', scope: {} }] })
+  const first = await config.confirmConfig({ config: { ...view.desired, resources: [gitRes({ method: 'token', username: 'bot' })] }, expectedRevision: view.desired.revision, resourceSecrets: { 'git-a': 'old-secret-1' } })
+  assert.equal(first.applied.resources[0].auth.username, '', '令牌方式不保留用户名')
+  assert.equal(first.resourceSecrets['git-a'].revision, 1)
+  const statesBefore = JSON.stringify({ desired: config.state.node.desired, applied: config.state.node.applied, secretRevisions: config.state.node.secretRevisions })
+  await assert.rejects(() => config.confirmConfig({ config: { ...config.state.node.desired, resources: [...config.state.node.desired.resources, { id: 'git-b', name: '仓库乙', kind: 'git', locator: 'https://example.com/b.git', auth: { method: 'basic', username: 'u' }, ceiling: [] }] }, expectedRevision: first.desired.revision }), error => {
+    assert.equal(error.code, 'SECRET_REQUIRED')
+    assert.equal(error.status, 400)
+    assert.match(error.message, /仓库乙/)
+    return true
+  })
+  await assert.rejects(() => config.confirmConfig({ config: { ...config.state.node.desired, resources: [gitRes({ method: 'basic', username: 'bot' })] }, expectedRevision: first.desired.revision }), error => error.code === 'SECRET_REQUIRED')
+  assert.equal(JSON.stringify({ desired: config.state.node.desired, applied: config.state.node.applied, secretRevisions: config.state.node.secretRevisions }), statesBefore, '被拒绝的确认不产生任何状态与凭据变化')
+  assert.equal(secrets.values.get('node-resource-git-a'), 'old-secret-1', '旧凭据原样保留')
+  assert.equal(secrets.values.has('node-resource-git-b'), false)
+  const switched = await config.confirmConfig({ config: { ...config.state.node.desired, resources: [gitRes({ method: 'basic', username: 'bot' })] }, expectedRevision: first.desired.revision, resourceSecrets: { 'git-a': 'new-secret-2' } })
+  assert.equal(secrets.values.get('node-resource-git-a'), 'new-secret-2')
+  assert.equal([...secrets.values.values()].includes('old-secret-1'), false, '旧凭据值不再存在')
+  assert.equal(switched.resourceSecrets['git-a'].revision, 2)
+  assert.equal(switched.applied.resources[0].auth.username, 'bot')
+  const toNone = await config.confirmConfig({ config: { ...config.state.node.desired, resources: [gitRes({ method: 'none', username: 'bot' })] }, expectedRevision: switched.desired.revision })
+  assert.equal(secrets.values.has('node-resource-git-a'), false, '切到 none 删除旧凭据')
+  assert.equal(toNone.desired.resources[0].auth.username, '', '切到 none 清空用户名')
+  assert.equal(toNone.resourceSecrets['git-a'].configured, false)
+  assert.equal(toNone.resourceSecrets['git-a'].revision, 3)
+  await assert.rejects(() => config.confirmConfig({ config: { ...config.state.node.desired, resources: [gitRes({ method: 'token' })] }, expectedRevision: toNone.desired.revision }), error => error.code === 'SECRET_REQUIRED', '切回不复活旧凭据')
+  const restored = await config.confirmConfig({ config: { ...config.state.node.desired, resources: [gitRes({ method: 'token' })] }, expectedRevision: toNone.desired.revision, resourceSecrets: { 'git-a': 'secret-3' } })
+  assert.equal(restored.resourceSecrets['git-a'].revision, 4)
+  const removed = await config.confirmConfig({ config: { ...config.state.node.desired, resources: [] }, expectedRevision: restored.desired.revision })
+  assert.equal(secrets.values.has('node-resource-git-a'), false, '删除资源同时删除凭据')
+  assert.equal(removed.resourceSecrets['git-a'], undefined)
+  await assert.rejects(() => config.confirmConfig({ config: { ...config.state.node.desired, resources: [gitRes({ method: 'token' })] }, expectedRevision: removed.desired.revision }), error => error.code === 'SECRET_REQUIRED')
+  const readded = await config.confirmConfig({ config: { ...config.state.node.desired, resources: [gitRes({ method: 'token' })] }, expectedRevision: removed.desired.revision, resourceSecrets: { 'git-a': 'secret-4' } })
+  assert.equal(readded.resourceSecrets['git-a'].configured, true)
+  assert.equal(readded.resourceSecrets['git-a'].revision, 6)
+})
+
+test('自检新鲜度跟随凭据：新增或更换凭据后旧检查不复用，凭据不变同内容仍复用', async t => {
+  const { config } = await makeConfig(t, { extra: { commandRunner: async () => ({ ok: true, stdout: 'refs', stderr: '' }) } })
+  const view = await config.nodeView()
+  const resources = [{ id: 'git-c', name: '仓库丙', kind: 'git', locator: 'https://example.com/c.git', auth: { method: 'token' }, ceiling: [{ action: 'read', scope: {} }] }]
+  const saved = await config.saveDesired({ ...view.desired, resources }, { expectedRevision: view.desired.revision })
+  const blocked = await config.checkNode()
+  assert.equal(blocked.resources['git-c'].status, 'blocked')
+  assert.equal(blocked.resources['git-c'].secretRevision, 0)
+  const confirmed = await config.confirmConfig({ config: config.state.node.desired, expectedRevision: saved.desired.revision, resourceSecrets: { 'git-c': 'check-secret-1' } })
+  assert.equal(confirmed.check, null, '新增凭据后不能复用缺凭据时的检查')
+  const checked = await config.checkNode()
+  assert.equal(checked.resources['git-c'].status, 'ok')
+  assert.equal(checked.resources['git-c'].secretRevision, 1)
+  const checkedView = await config.nodeView()
+  assert.ok(checkedView.check)
+  const reused = await config.confirmConfig({ config: config.state.node.desired, expectedRevision: confirmed.desired.revision })
+  assert.ok(reused.check, '同内容且凭据未变时确认仍复用自检')
+  assert.equal(reused.check.checkedAt, checkedView.check.checkedAt)
+  assert.equal(reused.appliedCheck?.ok, true)
+  assert.ok(config.selfCheckCompleted())
+  const rotated = await config.confirmConfig({ config: config.state.node.desired, expectedRevision: reused.desired.revision, resourceSecrets: { 'git-c': 'check-secret-2' } })
+  assert.equal(rotated.check, null, '更换凭据后旧检查不复用')
+  assert.equal(rotated.appliedCheck, null)
+  assert.equal((await config.nodeView()).check, null)
+  assert.equal(config.selfCheckCompleted(), false)
+})
+
+test('凭据入参校验：未知资源、向无需登录资源传凭据与非文本凭据都被拒且无部分写入，空字符串不更新', async t => {
+  const { config, root, secrets } = await makeConfig(t, { extra: { commandRunner: async () => ({ ok: true, stdout: '', stderr: '' }) } })
+  const repo = join(root, 'repo'); await mkdir(repo, { recursive: true })
+  const view = await config.nodeView()
+  const candidate = { ...view.desired, resources: [
+    { id: 'open', name: '无需登录资源', kind: 'local', locator: repo, auth: { method: 'none' }, ceiling: [{ action: 'read', scope: {} }] },
+    { id: 'need', name: '要凭据资源', kind: 'git', locator: 'https://example.com/d.git', auth: { method: 'token' }, ceiling: [{ action: 'read', scope: {} }] },
+  ] }
+  const statesBefore = JSON.stringify({ desired: config.state.node.desired, secretRevisions: config.state.node.secretRevisions })
+  await assert.rejects(() => config.confirmConfig({ config: candidate, expectedRevision: view.desired.revision, resourceSecrets: { ghost: 'x-1', need: 'good-secret-keep' } }), error => {
+    assert.equal(error.code, 'RESOURCE_SECRETS_INVALID')
+    assert.equal(error.message.includes('good-secret-keep'), false)
+    return true
+  })
+  await assert.rejects(() => config.confirmConfig({ config: candidate, expectedRevision: view.desired.revision, resourceSecrets: { open: 'forbidden-secret-keep' } }), error => {
+    assert.equal(error.code, 'RESOURCE_SECRETS_INVALID')
+    assert.equal(error.message.includes('forbidden-secret-keep'), false)
+    return true
+  })
+  await assert.rejects(() => config.confirmConfig({ config: candidate, expectedRevision: view.desired.revision, resourceSecrets: { need: { token: 'object-secret-keep' } } }), error => {
+    assert.equal(error.code, 'RESOURCE_SECRETS_INVALID')
+    assert.equal(error.message.includes('object-secret-keep'), false)
+    return true
+  })
+  await assert.rejects(() => config.confirmConfig({ config: candidate, expectedRevision: view.desired.revision, resourceSecrets: ['array-secret-keep'] }), error => error.code === 'RESOURCE_SECRETS_INVALID')
+  assert.equal(JSON.stringify({ desired: config.state.node.desired, secretRevisions: config.state.node.secretRevisions }), statesBefore, '非法入参不产生任何变更')
+  assert.equal(secrets.values.has('node-resource-need'), false, '同一事务里的合法凭据也不得先写入')
+  assert.equal((await readFile(join(root, 'configuration.json'), 'utf8')).includes('good-secret-keep'), false)
+  const first = await config.confirmConfig({ config: candidate, expectedRevision: view.desired.revision, resourceSecrets: { need: 'keep-secret' } })
+  assert.equal(secrets.values.get('node-resource-need'), 'keep-secret')
+  const blank = await config.confirmConfig({ config: config.state.node.desired, expectedRevision: first.desired.revision, resourceSecrets: { need: '   ' } })
+  assert.equal(blank.resourceSecrets.need.revision, first.resourceSecrets.need.revision, '空凭据不更新也不自增修订')
+  assert.equal(secrets.values.get('node-resource-need'), 'keep-secret')
 })

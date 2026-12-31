@@ -65,7 +65,7 @@
 - **工作流调用范围（access）**：哪些源节点可以调用某工作流：`public` / `owner` / `explicit` / `nodes`；调用方是任务的源节点；默认 `owner`；范围随发布修订生效。
 - **调度许可（schedulingGuidance）**：写在节点生效配置、作用于该节点所有任务的 worker 提示档位：`declared`（仅声明）/ `inferred`（自动推断，默认）/ `global`（全局）；只改变 worker 提示，不改变访问权限。
 - **允许转发 / 允许执行（allowForward / allowExecute）**：节点策略开关，默认都开启；allowForward 只限制把别人的邀请转发给本节点关联节点，allowExecute 限制本节点的一切本地工作（包括源节点自己的本机执行）；发起自己的任务不受两者限制。
-- **直连节点发现（peer discovery）**：关联成功后双方交换节点基本信息（nodeId、名称、描述、baseUrl、协议版本）与对当前调用方可见的已发布工作流摘要（name、description、revision、selfChecked），缓存在对端的发现信息（`peer.discovery`）中，可在面板节点互联区查看并刷新；没有全局能力目录、跨节点工作流 ID 或除直连关联外的自动发现，任务仍按工作流名称绑定。
+- **直连节点发现（peer discovery）**：关联成功后双方交换节点基本信息（nodeId、名称、描述、baseUrl、协议版本）与对当前调用方可见的已发布工作流摘要（name、description、revision、selfChecked、taskPromptTemplate；taskPromptTemplate 为该工作流发布冻结的任务提示词模板，未配置为 null，只辅助对端发起表单展示输入项并组装任务描述，不参与执行），缓存在对端的发现信息（`peer.discovery`）中，可在面板节点互联区查看并刷新；没有全局能力目录、跨节点工作流 ID 或除直连关联外的自动发现，任务仍按工作流名称绑定。
 - **入站屏蔽（blocks）**：节点按精确 IP 或节点 ID 拦截入站节点协议请求，持久化在 `blocks.json`；只拦截 `/api/node/v1/*`，不删除已有节点关联或凭据，不影响人工页面，也不阻止本机主动访问对方。
 
 ### 单端口 HTTP 服务与访问策略
@@ -74,7 +74,7 @@
 
 - 任务中心页面：`/`、`/tasks`、`/tasks/:taskId`（任务号是 UUID），操作员设置页 `/settings`；
 - 任务读接口：`GET /api/tasks`、`GET /api/tasks/:taskId`、`GET /api/tasks/:taskId/files/:key`；
-- 人工节点任务接口：`/api/node-tasks`、`/api/node-tasks/:taskId`、文件上传；
+- 人工节点任务接口：`/api/node-tasks`、`/api/node-tasks/:taskId`、文件上传；已知工作流目录 `GET /api/workflow-catalog`（人工鉴权，返回本机可见与已关联节点发现摘要中的已发布工作流）；
 - 节点协议：`/api/node/v1/identity`、`/api/node/v1/discovery`、`/peers/join`、`/offers`、`/accept`、`/result`、任务文件和产物接口。
 
 `TaskCenter` 是节点任务的统一只读投影：归一类型、状态组、入口、时间、摘要、错误、结果、文件清单与 `selfChecked`；网页端与 DSH 面板使用同一读契约。前端只接收投影后的字段，不接收工作区绝对路径、任务内部上传地址、原始入口载荷或凭据；列表与详情分离，详情按需读取，文件由受信清单定位后流式返回。
@@ -92,7 +92,7 @@
 - **插件简报与工作流匹配标志**：worker 单轮任务和 flow 节点提示都注入同一份插件简报，含统一术语、worker 角色、执行节点本机环境/资源/已发布可用工作流摘要（按调用方过滤，排除 explicit-only）、任务的匹配提示、调度许可段落（`declared`/`inferred` 注入，`global` 不追加），以及不探索、不先调用工具、未匹配时首行 `CANNOT_COMPLETE: 原因` 立即停止、不自行转发广播、不泄露凭据的规则。本机环境摘要由执行节点自己的 `NodeConfiguration.localCapabilityContext()` 从 applied 配置生成，不含凭据、凭据引用、口令或网络地址，不写入任务快照、不随 offer 转发。调度许可在任务开始时取自执行节点 applied 配置并固定一次，单轮与全部 flow 节点提示使用同一档位，`declared` 档以指令约束子代理同样遵守；它只是 worker 提示，不改变文件、网络、工具或 session 权限，不参与授权或隔离，不构成技术保证。
 - **本机优先、工作模式与固定广播**：无目标任务按以下顺序判断。有 `workflowName` 时按保存后的名称精确匹配本机已发布工作流，本机唯一可用且允许执行（执行许可开启、监听实际运行、执行器可用、工作流引用资源完整、调用范围允许等真实执行条件）时绑定本机工作流直接执行，不做适配推断、不广播；名称不存在或不唯一时不猜测，转由网络处理。无名称时按工作模式：`resource` 先注入并调用一次轻量适配推断（输入任务标题/描述与本机能力摘要，工作流按调用方过滤并排除 explicit-only），只有推断 `local` 才启动本机 worker，`forward` 才按固定目标规则广播邀请；`workflow-auto` 只能从调用源节点获准、排除 explicit-only 且经推断匹配的工作流中选择并绑定，匹配不到或无候选时广播，不回退通用 work；`workflow-strict` 的源节点不本机执行无名称任务，目标为本机时直接失败，否则广播。执行许可关闭或节点实际不能执行（监听未运行、执行器不可用等真实运行状态）时广播（源节点发起自己的任务不受限制），目标为本机时失败。自检与否不参与本机优先与接取判断。推断错误、超时或输出非法时源任务以 `FIT_ASSESSMENT_FAILED` 失败，不广播。收到 work offer 的节点同样先按本机策略与工作模式判断：能接才直连源节点接受，不能接才按允许转发继续转发；两者都不允许时向源节点发送诊断性拒绝，不写任务状态。任务记录 `workflowMatched`（local 或绑定工作流的任务为 true，forward 暂为 false）、`matchedWorkflowId/matchedWorkflowName`；候选接受时回传自己本机的推断标志，源任务在授予后采用获授候选的结果，远端任务副本只使用候选自己的本机结果。该标志只用于提示/展示；本机执行还是广播由工作模式、任务目标与工作流名称等规则决定。
 - **兼容验证任务**：内置 `probe` 不调用 AI 或外部命令，直接返回文本；`file-echo` 闭环验证输入下载、校验、产物上传和清单核对。两者仅作节点连通性/文件验证，不是普通任务的前置，也不做适配推断，工作流匹配标志缺省未知。
-- **可选高级工作流**：工作流是可选的高级可复用定义，包含名称、说明、资源范围、权限申请、调用范围与可选的极简节点树（flow），没有脚本或条件执行模板。flow 节点为 `{name, task, outcomes:[{label, next, newSession}]}`，`next` 为下一节点或 null（结束），可递归嵌套；无 flow 的工作流仍按单轮通用 work 任务执行。节点内未归档的已发布工作流名称唯一：草稿可以重名，发布重名被拒绝，归档释放名称；不同节点之间可以同名。调用范围为 `public` / `owner`（默认）/ `explicit` / `nodes`，调用方是任务的源节点；显式指定名称不能绕过节点名单；`explicit` 范围的工作流不进入自动推断候选，也不进入模型/worker 能力摘要；范围随发布修订生效。按名称请求工作流的任务归一为通用 `work` 任务：任务只保存要求名称，执行节点按名称精确匹配本机已发布工作流并绑定其本地 ID 与修订，资源快照只含工作流选中且仍存在于执行节点生效配置中的资源，已发布 flow 随绑定进入任务快照，任务仍是一条普通 NodeService 任务，不新开流程实体或步骤状态机；提交任务的 description 作为启动节点附加输入；执行统一走节点通用 DSH Agent work 执行器。工作流任务可由任意持有同名已发布工作流且调用范围允许的关联节点执行；工作流没有跨节点 ID，没有全局能力目录或除直连发现外的自动目录。
+- **可选高级工作流**：工作流是可选的高级可复用定义，包含名称、说明、资源范围、权限申请、调用范围、可选的极简节点树（flow）与可选的任务提示词模板（只辅助发起任务组装描述），没有脚本或条件执行模板。flow 节点为 `{name, task, outcomes:[{label, next, newSession}]}`，`next` 为下一节点或 null（结束），可递归嵌套；无 flow 的工作流仍按单轮通用 work 任务执行。节点内未归档的已发布工作流名称唯一：草稿可以重名，发布重名被拒绝，归档释放名称；不同节点之间可以同名。调用范围为 `public` / `owner`（默认）/ `explicit` / `nodes`，调用方是任务的源节点；显式指定名称不能绕过节点名单；`explicit` 范围的工作流不进入自动推断候选，也不进入模型/worker 能力摘要；范围随发布修订生效。按名称请求工作流的任务归一为通用 `work` 任务：任务只保存要求名称，执行节点按名称精确匹配本机已发布工作流并绑定其本地 ID 与修订，资源快照只含工作流选中且仍存在于执行节点生效配置中的资源，已发布 flow 随绑定进入任务快照，任务仍是一条普通 NodeService 任务，不新开流程实体或步骤状态机；提交任务的 description 作为启动节点附加输入；执行统一走节点通用 DSH Agent work 执行器。工作流任务可由任意持有同名已发布工作流且调用范围允许的关联节点执行；工作流没有跨节点 ID，没有全局能力目录或除直连发现外的自动目录。
 - **工作流节点流程执行**：首节点新开 session；每个节点给 AI 提供仅对该 Agent 可见的 `dev_worker_workflow_next(conclusion)` 工具，仅按当前节点 outcomes 的 label 匹配并固定第一次有效选择，无效/重复选择不推进；运行器在当前 Agent 轮次与全部子代理结束后才处理选择。选择的结论无 next 或模型没有有效选择时任务自然结束，最后节点回复作为任务 summary，业务“失败”只是普通结论；技术错误与超时保持原失败语义，不触发结论，不自动重试/补选/追问。结论 `newSession=false` 时在同一 session 用下一条用户要求 followup 继续并保留历史；`newSession=true` 时等旧 session 完全结束并释放后新开 session（同任务工作区、模型、standard preset、danger-full-access、DWMWorkspace 归组），新 session 只收到下一节点任务和触发它的结论名，不带旧对话或上一节点回复，跨节点信息通过同一任务工作区的文件传递。整链共享任务 deadline，失败/超时/取消语义沿用原执行器；不是独立工作流运行引擎，不支持并行/汇合/循环、快照版本管理、自动摘要与运行中重试。任务记录携带 `selfChecked`：提交时所选已发布工作流修订存在有效且通过的自检时为 true；自检未执行、未通过或检查失效时任务仍可发起，但不携带已验证动作授权（`admittedPermissions` 为空）且 `selfChecked=false`。
 
 ### 任务状态机与凭据生命周期
@@ -124,7 +124,7 @@ offered -> granted -> result_received -> done | failed
 节点记录包含 `nodeId`、地址、来源、首次连接时间、最近连接时间、最近尝试时间、在线状态、最近错误，以及发现信息（`discovery`）与发现错误（`discoveryError`）。手工配置和任务授予时建立的直连保存为同一种记录；节点关联凭据按方向保存在 DSH 凭据服务中，不写入节点关联 JSON、配置、任务记录或日志；`peersView` 原样透出 `discovery` 与 `discoveryError`，不含任何凭据。
 
 - 节点互联口令只用于发起关联：一方输入对方地址和互联口令后，双方交换独立关联凭据并保存对方，另一方向无需重复发起。
-- 关联成功后（`addPeer`）双方做一次双向发现交换：`GET /api/node/v1/identity`（关联凭据鉴权）响应在 `nodeId`/`baseUrl`/`protocolVersion` 基础上增加扁平字段 `name`、`description`、`workflows`、`generatedAt`；`POST /api/node/v1/discovery`（关联凭据鉴权）请求 `{protocolVersion, discovery}`、响应 `{ok:true, protocolVersion, nodeId, discovery}`，接收方校验 `discovery.nodeId` 等于认证来源节点、`protocolVersion=5`，保存到 `peer.discovery` 并返回本节点对调用方过滤后的 discovery，发起方也保存对端返回的 discovery。`testPeer` 成功后也刷新 `peer.discovery`；`reconnectPeers` 复用 `testPeer`，重启后自动刷新。交换失败只记录 `peer.discoveryError`，不让已建立的关联失败。`workflows` 是当前节点未归档、已发布、且对认证调用方允许（调用方 = 对端 nodeId，显式调用语义）的工作流摘要，字段仅 `{name, description, revision, selfChecked}`，不含工作流 ID、资源、权限、flow、调用范围名单、凭据或额外网络地址，也不共享本地 observed 网卡地址/hostname；范围判断复用 access-policy 的调用方范围判断：`owner` 对远端不可见、`explicit` 在发现列表按显式调用可见、`nodes` 仅名单内、`public` 可见，草稿/归档不可见；节点名称/描述取 applied 配置。`peer.discovery` 存储形状为 `{nodeId, name, description, baseUrl, protocolVersion, workflows, generatedAt, fetchedAt}`。RPC：`nodePeers.discover {nodeId} -> {peer}`（失败时 RPC 抛错，`peer.discoveryError` 已记录）；`nodePeers.list` 保持现有 `{peers}` 且 peer 带 `discovery`/`discoveryError`。面板节点互联区可查看发现信息并“刷新信息”。
+- 关联成功后（`addPeer`）双方做一次双向发现交换：`GET /api/node/v1/identity`（关联凭据鉴权）响应在 `nodeId`/`baseUrl`/`protocolVersion` 基础上增加扁平字段 `name`、`description`、`workflows`、`generatedAt`；`POST /api/node/v1/discovery`（关联凭据鉴权）请求 `{protocolVersion, discovery}`、响应 `{ok:true, protocolVersion, nodeId, discovery}`，接收方校验 `discovery.nodeId` 等于认证来源节点、`protocolVersion=5`，保存到 `peer.discovery` 并返回本节点对调用方过滤后的 discovery，发起方也保存对端返回的 discovery。`testPeer` 成功后也刷新 `peer.discovery`；`reconnectPeers` 复用 `testPeer`，重启后自动刷新。交换失败只记录 `peer.discoveryError`，不让已建立的关联失败。`workflows` 是当前节点未归档、已发布、且对认证调用方允许（调用方 = 对端 nodeId，显式调用语义）的工作流摘要，字段为 `{name, description, revision, selfChecked, taskPromptTemplate}`（taskPromptTemplate 为该工作流发布冻结的任务提示词模板，未配置为 null，仍受调用方范围过滤，只用于远端发起表单展示输入项并组装任务描述），不含工作流 ID、资源、权限、flow、调用范围名单、凭据或额外网络地址，也不共享本地 observed 网卡地址/hostname；范围判断复用 access-policy 的调用方范围判断：`owner` 对远端不可见、`explicit` 在发现列表按显式调用可见、`nodes` 仅名单内、`public` 可见，草稿/归档不可见；节点名称/描述取 applied 配置。`peer.discovery` 存储形状为 `{nodeId, name, description, baseUrl, protocolVersion, workflows, generatedAt, fetchedAt}`。RPC：`nodePeers.discover {nodeId} -> {peer}`（失败时 RPC 抛错，`peer.discoveryError` 已记录）；`nodePeers.list` 保持现有 `{peers}` 且 peer 带 `discovery`/`discoveryError`。面板节点互联区可查看发现信息并“刷新信息”。
 - 节点启动并完成监听后，尝试用已保存的关联凭据连接已保存节点；双方可以同时拨号，不要求固定发起方。
 - 源节点向广播目标发送任务邀请，包装为 `{ seenNodes, offer }`，不再携带 `routeHistory`；offer 体携带任务的目标节点与工作流名称要求（如有）。`seenNodes` 包含源节点自身和本轮确实取得出站凭据、将尝试发送的直接目标。节点数不超过 32 时使用去重排序的 `{kind:"ids",nodeIds}`；超过后使用 `{kind:"bloom",version:1,bits}`，版本 1 固定 16,384 位、4 个 SHA-256 位置，位图为 2048 字节并以 base64url 编码。布隆形式不扩容，加入新目标只置位。非法字段返回 400 `OFFER_SEEN_INVALID`；协议版本不一致的邀请直接被拒绝（当前 `PROTOCOL_VERSION=5`，关联节点需同一版本）。
 - 收到邀请的节点校验来源、过期、`seenNodes` 与 `seenOffers`，不因自己出现在过滤器中而跳过处理；同一 `offerId` 在本节点只处理一次，`seenOffers` 以 `expiresAt` 过期。需要转发时把自己的 nodeId 加入过滤器，只向未被过滤器判定覆盖的直接关联节点转发；取得出站凭据后把本轮新目标写入过滤器再发送，缺少出站凭据的目标不写入并只记录警告。`online=false` 不作为排除条件。布隆过滤器没有假阴性但有假阳性，未覆盖节点可能被跳过；发送目标已在发送前声明为覆盖，直接发送失败也不撤回，因此不保证其他分支会补投。并发分支共同发送给尚未相互知晓的共同邻居不在消除范围内，接收端仍按 `offerId` 去重。
@@ -139,18 +139,20 @@ offered -> granted -> result_received -> done | failed
 
 ### 节点配置与工作流配置
 
-节点配置与工作流定义分属两个配置域。节点拥有身份、监听与访问、工作与权限策略（`workMode`、`allowForward`、`allowExecute`、`schedulingGuidance`）、执行模型、工作区根目录、资源以及每个资源的动作上限；工作流保存名称、说明、资源范围、动作申请、调用范围与可选 flow 节点树。任务固定发布修订、模型与资源绑定，不携带凭据；工作流绑定另携带 `selfChecked` 与动作授权快照。每个节点的配置由 `NodeConfiguration` 管理，路径为节点运行目录的 `configuration.json`；认证值只进入 DSH 凭据服务。
+节点配置与工作流定义分属两个配置域。节点拥有身份、监听与访问、工作与权限策略（`workMode`、`allowForward`、`allowExecute`、`schedulingGuidance`）、执行模型、工作区根目录、资源以及每个资源的动作上限；工作流保存名称、说明、资源范围、动作申请、调用范围、可选 flow 节点树与可选任务提示词模板。任务固定发布修订、模型与资源绑定，不携带凭据；工作流绑定另携带 `selfChecked` 与动作授权快照。每个节点的配置由 `NodeConfiguration` 管理，路径为节点运行目录的 `configuration.json`；认证值只进入 DSH 凭据服务。
 
 - **节点策略字段**：`workMode`（默认 `resource`）、`allowForward`（默认 true）、`allowExecute`（默认 true）、`schedulingGuidance`（默认 `inferred`）保存在节点 desired/applied 两层，随保存、自检、应用与读取往返，新字段缺失时按默认值归一；这些字段不产生新的自检项，调度许可不参与启动自检或就绪判断。
 - **工作流调用范围**：`access = {scope, nodeIds}` 保存在工作流 draft/published 两层，随发布修订生效；`scope` 为 `public` / `owner`（默认）/ `explicit` / `nodes`，`nodes` 名单只保留合法 UUID 并去重。`owner` 无默认豁免；`explicit` 仅任务明确按名称请求时可用，且不能绕过 `nodes` 名单。范围与名单的收紧在绑定复核与接取判断时按现行生效值执行。
 
-- 期望配置和生效配置分开保存。节点配置页只有一步「确认并生效」：`nodeConfiguration.confirm` 依次校验 `expectedRevision`（不符返回 `CONFIG_CONFLICT`）、做结构校验（不通过返回 `CONFIG_INVALID`）——两者都不改 desired——再保存 desired 并应用；应用回调真实失败（如端口无法监听）时回滚 applied、保留 desired 供操作员再点一次重试。对外不再提供 `nodeConfiguration.save` / `nodeConfiguration.apply` RPC，`saveDesired()` / `apply()` 内部方法只保留给 `/settings` 监听切换。
-- 确认生效不以自检为前置——未自检或自检有提示都能生效；检查记录按配置内容（去掉 revision 后的哈希）索引以识别新鲜度，`nodeView().check` 只对应当前 desired 内容，revision 级 `appliedCheck`、资源检查与工作流可用性语义不变；结构校验错误、已发布工作流名称冲突与应用真实失败仍会拦截，换端口失败会恢复原生效配置与原监听。
+- 期望配置和生效配置分开保存。节点配置页只有一步「保存并生效」（全局主按钮）：`nodeConfiguration.confirm` 依次校验 `expectedRevision`（不符返回 `CONFIG_CONFLICT`）、做结构校验（不通过返回 `CONFIG_INVALID`）——两者都不改 desired、不动凭据——再原子写入随表单提交的资源登录凭据、保存 desired 并应用；应用回调真实失败（如端口无法监听）时回滚 applied、保留 desired 与已一致的凭据供操作员再点一次重试（无需重传凭据）。资源登录凭据随这一步的 `resourceSecrets: { resourceId: secret }` 一次提交（无单独保存/清除按钮与独立 RPC）：在改配置前先原子校验与写入，非对象、值非非空字符串、未知资源编号或给 `method=none` 传凭据返回 `RESOURCE_SECRETS_INVALID`，新资源、切换登录方式或旧凭据缺失却未带新凭据返回 `SECRET_REQUIRED`，任一项写失败回滚本轮已写凭据且不改 desired/applied/secretRevisions、不落盘；成功后才保存 desired 并 apply。清理：资源被移除、登录方式切到 `none` 或 `none` 资源遗留历史 secret 会删除凭据，token/basic 之间切换必须提交新凭据覆盖、切回旧方式旧凭据不复活，只有实际凭据变化才让 `secretRevisions[id]` 自增。对外不再提供 `nodeConfiguration.save` / `nodeConfiguration.apply` 与独立的 `nodeConfiguration.resourceSecret.set` / `remove` RPC，`saveDesired()` / `apply()` 内部方法只保留给 `/settings` 监听切换。
+- 保存并生效不以自检为前置——未自检或自检有提示都能生效；检查记录按配置内容（去掉 revision 后的哈希）与凭据修订双维度识别新鲜度：任一资源的 `secretRevision` 与当前 `secretRevisions` 不一致时旧检查不再被当作当前检查（`nodeView().check`/`appliedCheck` 可能为 null，需保存后重新自检），`nodeView().check` 只对应当前 desired 内容，revision 级 `appliedCheck`、资源检查与工作流可用性语义不变；结构校验错误、已发布工作流名称冲突与应用真实失败仍会拦截，换端口失败会恢复原生效配置与原监听。
+- 资源登录凭据的暴露面：`nodeView` 新增 `resourceSecrets: { [id]: { configured, revision } }`，只暴露每个资源是否已配置凭据及其修订、不含凭据值与 `credentialRef`；desired/applied 的 public 视图不再暴露 `credentialRef`；`normalizeNodeConfig` 只有 `basic` 保留 `username`，`token`/`none` 的用户名归一为空。确认 RPC 的审计只记录修订与 `resourceSecrets` 条数，不记录凭据值。Git 资源检查错误区分三种：登录方式为 `none` 却需要认证时提示仓库要求登录、本次未携带资源凭据并引导配置访问令牌或用户名与口令；有凭据但被拒时提示仓库拒绝了已保存的登录凭据或该身份不能读取；其他失败保留“Git 读取失败：”并脱敏首行；错误文本不含凭据（明文与 base64 变体替换为“[已隐藏凭据]”）。
 - 工作流草稿可随时保存，编辑形成新修订；发布版本不可变，任务只使用已发布版本。节点内未归档的已发布工作流名称唯一：草稿可以重名，发布时名称已被其他未归档发布项占用则拒绝（`WORKFLOW_NAME_CONFLICT`，409），归档释放名称；不同节点之间可以同名。工作流自检是可选的、不是发布或执行前置：用户可以编辑后直接发布，界面在发布前自动保存当前草稿，无需先手动保存；未自检、自检未通过或检查失效的已发布工作流仍可发布并发起通用 work 任务。节点、资源或凭据变化使检查上下文失效，失效不阻止发布与执行，只影响已验证授权快照。
 - 工作流定义的可选 flow 节点树为 `flow={name, task, outcomes:[{label, next:节点或null, newSession}]}`，可递归嵌套；工作流编辑器在基本信息后提供“节点流程”区：新建工作流默认根节点且只有结论“完成”（无后续节点）；节点可递归添加下一节点、每条结论可填名称、有下一节点时可勾选“独立新 session”；可添加/删除结论（界面至少保留一条，不是运行时校验）、移除下一节点；不增加节点/树结构校验或新的发布阻断，资源/权限、自动保存、可选自检与发布不可变机制不变。
+- **任务提示词模板与已知工作流目录**：工作流定义的可选 `taskPromptTemplate={prompt, inputs:[{label, hint, defaultValue, required}]}`：输入项最多 12 个，trim 后 label 最长 80、hint 最长 200、defaultValue 最长 500、prompt 最长 8000；空 label 丢弃，重复 label 只留第一个（按截断后文本判重）；未配置或归一后为空时为 null。模板随草稿修订保存、发布时随发布修订冻结，之后编辑草稿不影响已发布模板。节点提供 RPC `workflow.catalog` 与人工鉴权的 `GET /api/workflow-catalog`，返回 `localNodeId` 与固定形状条目 `{nodeId,nodeName,nodeDescription,local,online,workflowName,description,revision,selfChecked,taskPromptTemplate,lastConnectedAt,discoveryFetchedAt}`：本机条目来自本机对自身的可见工作流摘要（在线状态恒为 true，时间字段为 null），远端条目来自已关联节点的发现摘要缓存（`lastConnectedAt` 为最近连接时间、`discoveryFetchedAt` 为发现获取时间，可能缺失）；目录不含地址、凭据、资源、权限或 flow，只是本机可见加直连发现的视图，不是全局能力目录。面板与网页的提交任务表单提供“已知任务流”选择列表，选中自动回填 `targetNodeId` 与 `workflowName`，手动修改这两个字段即解除或重新匹配选择，目录加载失败只提示原因、不阻碍手填提交；选中条目带模板时表单渲染输入项（展示填写说明与默认值），未填项用默认值，任务描述按“任务输入块 + 任务提示词块 + 可选补充说明”组装，必填项既没填也没有默认值时在发起表单拦截提交（前端检查，拼装后描述仍受服务端 20000 字描述上限约束）。模板只是发起任务的信息辅助：不是程序化规则，不保证执行行为，不参与任务路由、权限、资源、flow 与自检门控，不进入任务快照；远端条目及其模板来自直连发现缓存，可能滞后于发布方最新状态；任务提示词模板与其默认值随发现交换发给允许调用的关联节点，不应携带凭据等敏感值。
 - 可选工作流的动作权限由节点上限与工作流申请求交；凭据登录能力只是可行性。只读、可写是界面预设，不保存为独立权限开关。求交与自检用于草稿检查：只有当前已发布修订、当前上下文且自检通过时，才记录已验证的有效动作授权快照（`effectivePermissions`）并写入任务记录；自检未执行、未通过或检查失效时任务仍可执行，但不携带已验证动作授权（`admittedPermissions` 为空），任务记录 `selfChecked=false`。任务执行层没有强制动作白名单与强沙箱，写入与发布类动作只以执行提示约束。
 - 缺省通用 work 任务不走动作授权：worker 仅做本机工作区操作，凭据不进入任务快照；它当前没有执行层强制动作白名单，因此只应接入可信节点并提交可信任务。
-- 节点自检是可选诊断，不是生效、接任务或发布的门槛：结果被记录、展示并作为自检状态对外提供，不构成确认生效（一步保存并应用）节点配置、发布工作流、生成草稿、创建/接取/执行任务的前置条件，未自检或自检未通过只作提示；面板“自检”针对当前编辑内容——`nodeConfiguration.check` 可带候选 `config`（检查该候选，不写 desired、不落盘候选资源），不带时检查当前 desired；但监听未实际运行等真实运行状态与结构校验错误仍按现有错误语义处理。自检对模型执行最小真实请求。固定模型失败只借用 DSH 默认模型做诊断，不替换执行绑定；模型、配置存储和访问保护不满足时只记为自检提示，不阻止保存与应用。资源可先做无副作用读取；显式运行自检且操作员明确 confirmWriteActions 确认后，自检会对资源上限声明的“修改工作区”与“本地提交”做真实写入验证并尽力回滚清理，无法回滚时披露残留位置并要求手动处理（见第 11 节）；推送、创建 MR、合并和部署没有经过明确测试目标实测时，仍不能作为已验证能力。默认监听 `127.0.0.1:8657`，访问口令首次生成并保存在凭据服务，直接回环免口令（人工入口与操作员 API 共用同一判定），转发头和不同 Host 不享受豁免。
+- 节点自检是可选诊断，不是生效、接任务或发布的门槛：结果被记录、展示并作为自检状态对外提供，不构成保存并生效（一步保存并应用）节点配置、发布工作流、生成草稿、创建/接取/执行任务的前置条件，未自检或自检未通过只作提示；顶部全局“自检”只在整份草稿没有未保存配置修改且没有待提交凭据时可用（有任意未保存改动或未提交凭据时禁用并提示“保存后可自检”），可用时 `nodeConfiguration.check` 不带候选 `config`、只检查已保存 desired；服务端 `nodeConfiguration.check` 的候选 `config` 能力仍保留（带候选时只检查候选、不写 desired、不落盘候选资源），与页面按钮的组合是两回事；每个资源的“检查资源”按该资源自身状态判定——仅当该资源已应用、自身没有未保存改动且没有待提交新凭据时可用，编辑另一个已保存资源不影响它，新加或自身有改动的资源显示“尚未保存”或“保存后可检查资源”、按钮禁用；保存缺凭据的预检会自动展开对应资源卡，登录方式为 `none` 的 Git 等资源显示“需要登录时请选择访问令牌或用户名与口令”提示；但监听未实际运行等真实运行状态与结构校验错误仍按现有错误语义处理。自检对模型执行最小真实请求。固定模型失败只借用 DSH 默认模型做诊断，不替换执行绑定；模型、配置存储和访问保护不满足时只记为自检提示，不阻止保存与应用。资源可先做无副作用读取；显式运行自检且操作员明确 confirmWriteActions 确认后，自检会对资源上限声明的“修改工作区”与“本地提交”做真实写入验证并尽力回滚清理，无法回滚时披露残留位置并要求手动处理（见第 11 节）；推送、创建 MR、合并和部署没有经过明确测试目标实测时，仍不能作为已验证能力。默认监听 `127.0.0.1:8657`，访问口令首次生成并保存在凭据服务，直接回环免口令（人工入口与操作员 API 共用同一判定），转发头和不同 Host 不享受豁免。
 - 节点配置页的“连接与访问 → 节点互联”区域显示本节点访问地址与互联口令，可显式读取或轮换口令，并管理已关联节点的添加、测试连接和移除，查看对端发现信息并按需刷新；入站屏蔽通过 RPC `nodeBlocks.list` / `nodeBlocks.add` / `nodeBlocks.remove` 添加、移除与列表；普通配置读取与 `GET /api/settings/overview` 只返回口令是否已生成，不回显明文；口令只在显式操作时返回——设置页“显示访问口令”（`POST /api/settings/access-token/reveal`）与面板“显示口令”（RPC `nodeConfiguration.revealToken`，互联口令对应 `nodeLink.reveal`）。轮换访问口令清空全部网页会话后，新口令在设置页常驻横幅展示，可复制或手动隐藏，隐藏后仍可用上述显式操作重新查看；口令不进入日志、审计与浏览器存储，审计只记 viewed/rotated 等安全参数。
 
 ### 失败处理与交互层职责
@@ -275,13 +277,16 @@ offered -> granted -> result_received -> done | failed
 
 ### 5. 节点配置与自检
 
-**用户场景**：用户在“节点配置”页配置节点模型、工作区、Git 资源与动作上限；改完直接点“确认并生效”一步生效，自检是可选诊断提示，确认生效与接取任务都不以自检通过为前置。
+**用户场景**：用户在“节点配置”页配置节点模型、工作区、Git 资源与动作上限与登录凭据；改完直接点主按钮“保存并生效”一步生效，资源登录凭据随这次提交一次带上（无单独保存/清除），自检是可选诊断提示，保存并生效与接取任务都不以自检通过为前置。
 
 **可验收结果**：
 
 - 默认监听 `127.0.0.1:8657`，首次生成强访问口令；仅直接回环免口令（人工入口与操作员 API 共用同一判定），伪造转发头或不同 Host 不享受豁免；轮换口令使旧会话失效，新口令在设置页常驻展示并可用显式 reveal 重新查看，不进入概览、日志、审计与前端存储；
-- 一步「确认并生效」依次校验 `expectedRevision`、结构与真实应用：并发或修订漂移返回 `CONFIG_CONFLICT`、结构错误返回 `CONFIG_INVALID`，两者都不改 desired；应用真实失败恢复上一生效配置与原监听并保留 desired 供重试；确认不要求先自检，未自检或自检有提示都能生效；
-- 面板自检检查当前编辑内容：`nodeConfiguration.check` 带候选 `config` 时检查候选且不写 desired、不落盘候选资源；检查记录按内容哈希识别新鲜度，编辑后需要重新自检，确认生效时同一内容的通过记录随新修订沿用；`appliedCheck` 仍是 revision 级；
+- 一步「保存并生效」依次校验 `expectedRevision`、结构与真实应用，并原子写入随 `resourceSecrets` 提交的资源登录凭据：并发或修订漂移返回 `CONFIG_CONFLICT`、结构错误返回 `CONFIG_INVALID`（两者都不改 desired、不动凭据），非法凭据入参（非对象/非非空字符串/未知资源编号/给 `none` 传凭据）返回 `RESOURCE_SECRETS_INVALID`、新资源或切换登录方式缺新凭据返回 `SECRET_REQUIRED`（校验或写失败回滚本轮已写凭据且不改 desired/applied/secretRevisions、不落盘）；应用真实失败恢复上一生效配置与原监听并保留 desired 与已一致凭据供重试（无需重传）；保存不要求先自检，未自检或自检有提示都能生效；
+- 顶部全局“自检”只在整份草稿没有未保存配置修改且没有待提交凭据时可用（有任意未保存改动或未提交凭据时禁用并提示“保存后可自检”），可用时只检查已保存 desired；服务端 `nodeConfiguration.check` 的候选 `config` 能力仍保留（带候选时检查候选、不写 desired、不落盘候选资源），与页面按钮的组合是两回事；检查记录按内容哈希与凭据修订识别新鲜度，编辑内容或任一资源凭据修订变化都使旧检查不再是当前检查（`nodeView().check`/`appliedCheck` 可能为 null），保存并生效时同一内容且凭据一致的通过记录随新修订沿用；`appliedCheck` 仍是 revision 级；
+- 资源“检查资源”按该资源自身状态判定：仅当该资源已应用、自身没有未保存改动且没有待提交新凭据时可检查，只检查已应用（applied）资源；编辑另一个已保存资源不影响它，新加或自身有改动的资源显示“尚未保存”或“保存后可检查资源”、按钮禁用；
+- 资源登录凭据只经 `nodeConfiguration.confirm` 的 `resourceSecrets` 一次写入 DSH 凭据服务：资源被移除、切到 `none` 或 `none` 资源遗留历史 secret 会删除凭据，token/basic 切换必须提交新凭据覆盖、切回旧方式旧凭据不复活，只有实际凭据变化才让 `secretRevisions[id]` 自增；`nodeView.resourceSecrets` 只暴露每个资源的 `configured` 与 `revision`、不含凭据值，public 视图不含 `credentialRef`，确认审计只记修订与条数不记值；
+- 保存缺必填凭据的预检会自动展开对应资源卡并提示补填；登录方式为 `none` 的 Git 等资源显示“需要登录时请选择访问令牌或用户名与口令”提示；Git 检查错误区分仓库要求登录（未携带凭据）、拒绝已保存凭据与其他失败（脱敏首行），错误文本不含凭据；
 - 模型可继承 DSH 默认或固定绑定；固定模型失败只探测默认模型用于诊断，不修改绑定；没有可访问模型时自检给出提示（自检本身不阻止保存与应用），任务执行按现有失败语义终止并汇报；
 - 资源凭据只保存引用（DSH 凭据服务）；动作上限只能收窄；动作上限是请求求交与自检语义，不是执行层强制白名单，与决定“哪些源节点可调用工作流”的调用范围是两套独立机制；
 - 节点策略字段 `workMode`（默认 `resource`）、`allowForward`（默认 true）、`allowExecute`（默认 true）、`schedulingGuidance`（默认 `inferred`）随保存、自检、应用与读取往返，旧配置缺失字段按默认归一，不产生新的自检项，调度许可不参与启动自检或就绪；
@@ -291,12 +296,12 @@ offered -> granted -> result_received -> done | failed
 
 **场景故事与测试**：
 
-- 默认值与口令存储、回环边界、一步确认生效（冲突与结构错误不改 desired、应用失败保留 desired 可重试、未自检直接生效）、候选自检不写 desired 与按内容的新鲜度、模型诊断、资源授权与检查时效、节点策略字段往返与默认、工作流 access 往返、已发布名称唯一性 → `test/node-configuration.test.mjs`；策略/控制枚举归一、任务定向控制、访问范围判定与已发布同名查询 → `test/access-policy.test.mjs`
-- 节点配置页独立入口与编辑契约、一步「确认并生效」且自检只查当前编辑内容（必不保存应用）、写入确认先于自检、`nodeConfiguration.revealToken` 显示口令、工作与权限区、调用范围区 → `test/client-panel.test.mjs`
+- 默认值与口令存储、回环边界、一步保存并生效（冲突与结构错误不改 desired、应用失败保留 desired 与凭据可重试、未自检直接生效）、事务化资源凭据随保存提交（`confirm` 带 `resourceSecrets`、`RESOURCE_SECRETS_INVALID` 与 `SECRET_REQUIRED`、写失败回滚不改 desired/applied/secretRevisions）、登录方式切换与移除资源的凭据清理与切回旧方式不复活、凭据修订变化使陈旧检查不再复用、Git 检查三类错误与凭据脱敏、候选自检不写 desired 与按内容的新鲜度、模型诊断、资源授权与检查时效、节点策略字段往返与默认、工作流 access 往返、已发布名称唯一性 → `test/node-configuration.test.mjs`；策略/控制枚举归一、任务定向控制、访问范围判定与已发布同名查询 → `test/access-policy.test.mjs`
+- 节点配置页独立入口与编辑契约、一步「保存并生效」且顶部自检在整份草稿有未保存改动或未提交凭据时禁用（必不保存应用）、可用时只查已保存配置、每个资源「检查资源」按自身状态启用、缺凭据预检展开资源卡、写入确认先于自检、`nodeConfiguration.revealToken` 显示口令、工作与权限区、调用范围区 → `test/client-panel.test.mjs`
 
 ### 6. 可选高级工作流
 
-**用户场景**：用户在独立“工作流”页签以左右分栏定义可复用工作流（名称、说明、资源范围、动作申请、调用范围与可选节点流程），可不经自检直接发布（界面自动保存当前草稿），并在已发布工作流详情中按“发起任务”执行（面板自动携带本机节点 ID 作为目标与该工作流的发布名称，不发送工作流 ID）；普通任务提交也可按精确名称请求工作流。
+**用户场景**：用户在独立“工作流”页签以左右分栏定义可复用工作流（名称、说明、资源范围、动作申请、调用范围与可选节点流程），可不经自检直接发布（界面自动保存当前草稿），并在已发布工作流详情中按“发起任务”执行（面板自动携带本机节点 ID 作为目标与该工作流的发布名称，不发送工作流 ID；发布修订带任务提示词模板时，面板渲染输入项并按模板组装任务描述，未填用默认值、可加补充说明）；普通任务提交也可按精确名称请求工作流。
 
 **可验收结果**：
 
@@ -393,7 +398,7 @@ offered -> granted -> result_received -> done | failed
 - SVN 验证真实检出、写入探测文件、`svn add` 并 `svn commit`、解析提交修订号；回滚为真实删除探测文件并再次提交；成功后按 residue 披露“探测提交修订 rN 仍永久保留在仓库历史中，无法从历史回滚，已在 rM 删除探测文件”并给出 URL 与修订位置；删除或回退提交失败时标记需手动处理并给出探测文件、URL 与原始修订号；提交结果不明确时提示可能已进入仓库历史、建议检查仓库历史；
 - local 验证只在隔离临时目录写入并读回，不修改资源源目录；
 - 只有真实执行成功的动作才计入已验证能力并与 read 合并去重；读取被阻断时不执行任何写入探测；写入探测失败不改变检查的读取可达状态，但给出失败原因与阻断性为非真的警告（`WRITE_VERIFICATION_FAILED`、`WRITE_VERIFICATION_ROLLBACK_REQUIRED`、`WRITE_VERIFICATION_RESIDUE`），不让节点不能启动；
-- 该确认门禁只约束显式运行的自检；任务接取不运行自检或写入验证、不要求 `confirmWriteActions`，节点配置一步确认生效与 `/settings` 监听切换也不自动运行自检或写入验证；
+- 该确认门禁只约束显式运行的自检；任务接取不运行自检或写入验证、不要求 `confirmWriteActions`，节点配置一步保存并生效与 `/settings` 监听切换也不自动运行自检或写入验证；
 - 检查记录新增 `verification` 字段（`actions` 与 `rollback`：状态 clean/residue/failed、逐项位置与 `manualActionRequired`），随配置修订持久化；凭据与口令不进入 `verification`、消息或持久化 JSON；
 - 工作流自检在评估草稿前对照当前生效资源检查记录：申请动作属于该资源上限已声明的可验证写入动作，而生效检查缺失、未通过、未证明该动作或凭据修订已变化时，视为待写入验证资源；确认后对这些资源真实重新探测并把结果写回生效修订的检查状态，同步替换该资源旧的 `WRITE_VERIFICATION_*` 提示，再基于更新后的记录评估工作流；更新使旧的已发布检查工作流上下文失效属预期；检查结论新增 `resourceWarnings`，聚合草稿引用的全部生效资源的写入验证失败、回滚与残留提示，随草稿检查持久化可读；
 
@@ -411,7 +416,7 @@ offered -> granted -> result_received -> done | failed
 - 发现：
   - `GET /api/node/v1/identity`（关联凭据鉴权）响应在原有 `nodeId`/`baseUrl`/`protocolVersion` 基础上增加扁平字段 `name`、`description`、`workflows`、`generatedAt`；
   - 新增 `POST /api/node/v1/discovery`（关联凭据鉴权）：请求 `{protocolVersion, discovery}`，响应 `{ok:true, protocolVersion, nodeId, discovery}`；接收方校验 `discovery.nodeId` 等于认证来源节点、`protocolVersion=5`，保存到 `peer.discovery` 并返回本节点对调用方过滤后的 discovery；发起方也保存对端返回的 discovery；
-  - `workflows` 是当前节点未归档、已发布、且对认证调用方允许（调用方 = 对端 nodeId，显式调用语义）的工作流摘要，字段仅 `{name, description, revision, selfChecked}`，不含工作流 ID、资源、权限、flow、调用范围名单、凭据或额外网络地址，也不共享本地 observed 网卡地址/hostname；范围判断复用 access-policy 的调用方范围判断：`owner` 对远端不可见、`explicit` 在发现列表按显式调用可见、`nodes` 仅名单内、`public` 可见，草稿/归档不可见；节点名称/描述取 applied 配置；
+  - `workflows` 是当前节点未归档、已发布、且对认证调用方允许（调用方 = 对端 nodeId，显式调用语义）的工作流摘要，字段为 `{name, description, revision, selfChecked, taskPromptTemplate}`（taskPromptTemplate 为该工作流发布冻结的任务提示词模板，未配置为 null，仍受调用方范围过滤，只用于远端发起表单展示输入项并组装任务描述），不含工作流 ID、资源、权限、flow、调用范围名单、凭据或额外网络地址，也不共享本地 observed 网卡地址/hostname；范围判断复用 access-policy 的调用方范围判断：`owner` 对远端不可见、`explicit` 在发现列表按显式调用可见、`nodes` 仅名单内、`public` 可见，草稿/归档不可见；节点名称/描述取 applied 配置；
   - `addPeer` 关联成功后做一次双向发现交换；`testPeer` 成功后刷新 `peer.discovery`；`reconnectPeers` 复用 `testPeer`，重启后自动刷新；交换失败只记录 `peer.discoveryError`，不让已建立的关联失败；
   - `peer.discovery` 存储形状为 `{nodeId, name, description, baseUrl, protocolVersion, workflows, generatedAt, fetchedAt}`；peer 记录新增 `discovery` 与 `discoveryError`，`peersView` 原样透出（不含任何凭据）；
   - RPC：`nodePeers.discover {nodeId} -> {peer}`（失败时 RPC 抛错，`peer.discoveryError` 已记录）；`nodePeers.list` 保持现有 `{peers}` 且 peer 带 `discovery`/`discoveryError`；面板节点互联区可查看并“刷新信息”；
@@ -427,5 +432,25 @@ offered -> granted -> result_received -> done | failed
 
 **场景故事与测试**：
 
-- 关联/testPeer 双向发现交换、identity/discovery 摘要字段与调用方过滤（owner 不可见、explicit 显式可见、nodes 名单、public 可见、草稿/归档不可见）、校验 `discovery.nodeId` 与协议版本、交换失败只记录 discoveryError、`nodePeers.discover`/`nodePeers.list` RPC 契约与面板刷新 → `test/node-discovery.test.mjs`
+- 关联/testPeer 双向发现交换、identity/discovery 摘要字段与调用方过滤（owner 不可见、explicit 显式可见、nodes 名单、public 可见、草稿/归档不可见；任务提示词模板随摘要归一携带、发布冻结）、校验 `discovery.nodeId` 与协议版本、交换失败只记录 discoveryError、`nodePeers.discover`/`nodePeers.list` RPC 契约与面板刷新 → `test/node-discovery.test.mjs`
 - 屏蔽增删与 `blocks.json` 持久化、`BLOCK_SELF`/`BLOCK_ALREADY_EXISTS`/`BLOCK_NOT_FOUND`/400、IP 归一与 IPv4-mapped 等价、方括号/zone 去除、拒绝 CIDR/域名/端口、加载忽略非法条目并去重、403 `NODE_BLOCKED` 覆盖 identity/discovery/offers/accept/reject/tasks 且不读 `x-forwarded-for`、人工页面与 `/api/node-tasks` 不拦、节点 ID 可信判定、不删除既有关联凭据 → `test/node-block.test.mjs`
+
+### 13. 已知工作流目录与任务提示词模板
+
+**用户场景**：用户发起任务时想看到当前节点已知的已发布工作流（本机与已关联节点的）并直接选择一个执行，自动带上目标节点与工作流名称；工作流作者想在发布时冻结一份固定提示词与发起输入项，让发起人在表单里填参数，提交的任务描述自动包含模板内容，不必每次手写。
+
+**可验收结果**：
+
+- RPC `workflow.catalog` 与人工鉴权的 `GET /api/workflow-catalog` 返回 `localNodeId` 与已发布工作流条目：本机可见（本机对自身的过滤摘要，本机条目恒在线）加已关联节点发现摘要中的工作流与节点信息，条目为固定形状 `{nodeId,nodeName,nodeDescription,local,online,workflowName,description,revision,selfChecked,taskPromptTemplate,lastConnectedAt,discoveryFetchedAt}`，本机在前、远端按节点名/节点 ID/工作流名排序；不泄漏地址、凭据、资源、权限或 flow，来源数据异常归一为空值不抛错；这是本机加直连发现的视图，不是全局能力目录；
+- 面板与网页提交任务表单提供“已知任务流”列表（按本机/已关联节点分组，展示所属节点与在线状态），选中自动回填 `targetNodeId` 与 `workflowName`，手动修改这两个字段解除或重新匹配选择，目录加载失败只提示原因、不阻碍手填提交，基本提交不被可选高级字段阻断；
+- 工作流定义新增可选 `taskPromptTemplate={prompt, inputs:[{label, hint, defaultValue, required}]}`：输入项最多 12 个，trim 后 label ≤ 80、hint ≤ 200、defaultValue ≤ 500、prompt ≤ 8000，空 label 丢弃、重复 label 只留第一个（按截断后文本判重）、required 仅严格 true 为真、defaultValue 兼容读取 default 字段，未配置或归一后为空时为 null；随草稿保存、发布随发布修订冻结；
+- 发起表单（任务提交与工作流页发起面板）渲染模板：输入项展示填写说明与默认值，未填项用默认值，任务描述按“任务输入块 + 任务提示词块 + 可选补充说明”组装；必填项既没填也没有默认值时在发起表单拦截提交；拼装后的描述仍受服务端 20000 字描述上限约束；无模板时行为不变；
+- 模板只是发起任务的信息辅助：不进入执行计划、admit 结果或任务 work 快照，不参与路由、权限、资源、flow 与自检门控，不保证执行行为；发现摘要对允许调用方额外携带该模板（仍受调用方范围过滤），远端条目与模板来自直连发现缓存、可能滞后；模板与默认值随发现交换发给允许的关联节点，不应携带凭据等敏感值。
+
+**场景故事与测试**：
+
+- 模板归一（常量上限、非对象归 null、trim 与截断、12 项上限、空/重复 label、default 别名、required 严格 true、幂等）→ `test/task-prompt-template.test.mjs`
+- 模板随草稿归一保存、未传保留、null 或空结构清除、发布冻结；不进入执行计划、admit 与任务 work 快照 → `test/node-configuration.test.mjs`
+- 模板随 discoveryFor 与关联发现交换携带且发布后冻结、仍受调用方过滤 → `test/node-discovery.test.mjs`
+- 目录装配（本机条目字段/排序/模板克隆与非法项过滤、真实配置流水线、多节点本机在前与远端排序、离线与无发现节点、类型防御、不泄漏地址与凭据、同名工作流按节点区分、RPC 契约、HTTP 人工鉴权门与登录后形状、未登录 401）→ `test/workflow-catalog.test.mjs`
+- 发起表单模板渲染与组装（值覆盖默认值、缺值用默认值、块顺序、必填由默认值满足、拼装后 20000 字上限拦截）、已知任务流列表/分组/回填/手改失选/加载失败容错/401 回登录、WorkflowRunPanel 与工作流编辑器渲染模板、客户端上限与服务端一致 → `test/client-task-template.test.mjs`、`test/web-task-center.test.mjs`、`test/client-panel.test.mjs`

@@ -71,9 +71,10 @@ test('网页任务中心：旧任务类型、旧提交入口与旧反馈接口�
   assert.match(html, /任务中心/)
   assert.match(html, /搜索任务号、标题或描述/)
   assert.match(html, /id="task-target-node"/)
+  assert.match(html, /id="task-description" name="description" rows="6" maxlength="20000"/, '补充说明 textarea 保留 20000 字上限')
   assert.match(html, /id="task-workflow-name"/)
   assert.match(html, /<form id="task-form" class="setting-form" novalidate>/, '提交表单为设置行结构')
-  assert.equal(html.split('class="setting-row"').length - 1, 4, '四个设置行')
+  assert.equal(html.split('class="setting-row"').length - 1, 5, '五个设置行')
   assert.match(html, /class="setting-line"/)
   assert.match(html, /class="setting-title"/)
   assert.match(html, /class="setting-control"/)
@@ -81,7 +82,12 @@ test('网页任务中心：旧任务类型、旧提交入口与旧反馈接口�
   assert.match(html, /class="setting-hint">留空自动匹配；填写仅同名工作流。/, '工作流名称提示为必须语义')
   assert.match(html, /class="setting-hint">说明目标、背景与验收标准。/, '任务描述提示为必须语义')
   assert.equal(html.includes('<details'), false, '卡片级说明按钮已删除')
-  assert.equal(html.includes('<select'), false, '状态筛选不再使用下拉框')
+  assert.equal(html.split('<select').length - 1, 1, '仅已知任务流一个下拉框')
+  assert.match(html, /<select id="task-known-workflow" name="knownWorkflow">/, '已知任务流选择控件')
+  assert.match(html, /<option value="">不指定（自动判断）<\/option>/, '首个选项为不指定')
+  assert.match(html, /id="task-workflow-info" class="workflow-info" hidden/, '节点信息容器默认隐藏')
+  assert.match(html, /id="task-template" class="template-block" hidden/, '模板输入容器默认隐藏')
+  assert.match(html, /for="task-known-workflow">已知任务流<\/label>/, '已知任务流标签')
   assert.match(html, /id="status-filter" class="status-tabs" role="group" aria-label="按状态筛选"/, '状态筛选保留容器 id 并改为 tabs')
   assert.equal((html.match(/class="status-tab"/g) || []).length, 6, '六个状态 tab')
   for (const status of ['all', 'active', 'needs_info', 'succeeded', 'failed', 'cancelled']) {
@@ -121,6 +127,9 @@ test('网页任务中心：旧任务类型、旧提交入口与旧反馈接口�
   assert.equal(appText.includes('workflowId'), false)
   assert.match(appText, /task-target-node/)
   assert.match(appText, /task-workflow-name/)
+  assert.match(appText, /task-known-workflow/)
+  assert.match(appText, /\/api\/workflow-catalog/)
+  assert.match(appText, /renderTaskPromptTemplate/)
   assert.match(appText, /workflowMatched === true/)
   assert.match(appText, /workflowMatched === false/)
   assert.equal(appText.includes('/api/feedback'), false)
@@ -359,15 +368,17 @@ const PAGE_IDS = [
   'status-filter', 'result-count', 'workspace', 'list-pane', 'list-error', 'task-list', 'list-empty',
   'list-empty-text', 'detail-pane', 'detail-placeholder', 'detail-content', 'open-composer',
   'task-composer', 'task-form', 'task-title', 'task-description', 'task-target-node', 'task-workflow-name',
+  'task-known-workflow', 'task-workflow-info', 'task-template',
   'composer-error', 'submit-task', 'cancel-task',
 ]
 const INITIAL_HIDDEN_IDS = [
   'login-view', 'app-view', 'global-message', 'list-error', 'list-empty', 'detail-content',
-  'task-composer', 'composer-error',
+  'task-composer', 'composer-error', 'task-workflow-info', 'task-template',
 ]
 
 function pageElement(id, document) {
   const tag = ['login-form', 'task-form'].includes(id) ? 'form'
+    : id === 'task-known-workflow' ? 'select'
     : ['passphrase', 'search-input', 'task-title', 'task-target-node', 'task-workflow-name'].includes(id) ? 'input'
     : id === 'task-description' ? 'textarea'
     : ['login-button', 'refresh-button', 'open-composer', 'submit-task', 'cancel-task'].includes(id) ? 'button'
@@ -424,6 +435,18 @@ function textOf(node) {
   return out
 }
 
+function collectByTag(node, tagName) {
+  const out = []
+  const visit = current => {
+    for (const child of current.childNodes) {
+      if (child.tagName === tagName) out.push(child)
+      else visit(child)
+    }
+  }
+  visit(node)
+  return out
+}
+
 async function loadTaskCenter(fetchImpl) {
   const document = { activeElement: null, hidden: false, getElementById() { return null } }
   const elements = new Map(PAGE_IDS.map(id => [id, pageElement(id, document)]))
@@ -435,6 +458,8 @@ async function loadTaskCenter(fetchImpl) {
   const taskTargetNode = elements.get('task-target-node')
   const taskWorkflowName = elements.get('task-workflow-name')
   elements.get('task-form').reset = () => { taskTitle.value = ''; taskDescription.value = ''; taskTargetNode.value = ''; taskWorkflowName.value = '' }
+  const knownWorkflow = elements.get('task-known-workflow')
+  elements.get('task-form').reset = () => { taskTitle.value = ''; taskDescription.value = ''; taskTargetNode.value = ''; taskWorkflowName.value = ''; knownWorkflow.value = '' }
   const location = { pathname: '/', search: '' }
   const intervals = []
   const window = {
@@ -886,7 +911,10 @@ test('网页任务中心布局：设置行左标题右控件、底部单行 hint
   assert.match(hint, /text-overflow:ellipsis/, '溢出省略')
   assert.match(rule('.form-actions'), /justify-content:flex-end/, '按钮在表单底部右侧')
   assert.equal(css.includes('.help-details'), false, '说明按钮样式已清理')
-  assert.equal(/(?:^|[,~\s])select(?:[,~\s{[.:#])/m.test(css), false, '下拉框选择器样式已清理')
+  assert.ok(rule('select'), '任务流下拉框具备基础样式')
+  assert.ok(rule('.workflow-info'), '节点信息样式必须存在')
+  assert.ok(rule('.template-block'), '模板输入区样式必须存在')
+  assert.ok(rule('.template-field'), '模板输入字段样式必须存在')
   assert.match(css, /@media \(max-width:900px\)\{[\s\S]*?\.setting-line\{flex-direction:column/, '窄屏设置行变单列')
   assert.match(css, /@media \(max-width:900px\)\{[\s\S]*?\.setting-title\{flex:none;margin:0\}[\s\S]*?\.setting-control\{flex:none;width:100%\}/, '窄屏标题与控件不被 flex-basis 挤压或撑高')
   assert.ok(rule('.status-tabs'), '状态 tabs 容器样式必须存在')
@@ -897,7 +925,7 @@ test('网页任务中心布局：设置行左标题右控件、底部单行 hint
   for (const label of labels) assert.ok([...label].length <= 10, `设置标签不超过 10 字：${label}`)
   assert.equal(labels.some(label => label.includes('（可选）')), false, '可选性由占位与 hint 说明，标签保持短词')
   const fieldHints = [...html.matchAll(/<p class="setting-hint">([^<]*)<\/p>/g)].map(match => match[1].trim())
-  assert.equal(fieldHints.length, 4, '每个设置行一条 hint')
+  assert.equal(fieldHints.length, 5, '每个设置行一条 hint')
   for (const hint of fieldHints) assert.ok([...hint].length <= 18, `设置描述保持单行短句：${hint}`)
   assert.equal(html.includes('onclick'), false)
   assert.equal(html.includes(' style="'), false, '不新增内联样式')
@@ -932,4 +960,265 @@ test('任务中心页头提供设置页入口链接', async () => {
   const html = await readFile(new URL('../lib/web/task-center.html', import.meta.url), 'utf8')
   assert.match(html, /<a class="icon-btn" href="\/settings">设置<\/a>/)
   assert.equal(html.split('href="/settings"').length - 1, 1, '仅一个设置入口')
+})
+
+const LOCAL_NODE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const catalogFixture = () => ({
+  ok: true,
+  localNodeId: LOCAL_NODE_ID,
+  workflows: [
+    { nodeId: LOCAL_NODE_ID, nodeName: '本机工作站', nodeDescription: '开发机', local: true, online: true, workflowName: '发布流程', description: '按流程发布', revision: 3, selfChecked: true, taskPromptTemplate: { prompt: '按流程完成发布。', inputs: [{ label: '仓库', hint: '仓库地址', defaultValue: '', required: true }, { label: 'branch', hint: '', defaultValue: 'main', required: false }, { label: '环境', hint: '目标环境', defaultValue: 'staging', required: false }] }, lastConnectedAt: null, discoveryFetchedAt: null },
+    { nodeId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', nodeName: '构建节点', nodeDescription: '', local: false, online: true, workflowName: '构建流程', description: '', revision: 1, selfChecked: false, taskPromptTemplate: null, lastConnectedAt: '2026-12-30T08:00:00.000Z', discoveryFetchedAt: '2026-12-30T08:00:00.000Z' },
+    { nodeId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', nodeName: '离线节点', nodeDescription: '', local: false, online: false, workflowName: '打包流程', description: '', revision: 2, selfChecked: false, taskPromptTemplate: null, lastConnectedAt: '2026-12-29T08:00:00.000Z', discoveryFetchedAt: '2026-12-29T08:00:00.000Z' },
+  ],
+})
+
+const TEMPLATE_DESCRIPTION = ['任务输入：', '- 仓库：https://example.test/repo.git', '- branch：main', '- 环境：staging'].join('\n') + '\n\n任务提示词：\n按流程完成发布。'
+
+test('网页任务中心脚本：已知任务流仅加载一次，选中自动回填并按统一规则组装模板描述', async () => {
+  const taskId = '77777777-7777-4777-8777-777777777777'
+  const now = '2026-12-30T08:00:00.000Z'
+  let tasks = []
+  let posted = null
+  const page = await loadTaskCenter(call => {
+    const pathname = new URL(call.path, 'http://localhost').pathname
+    if (pathname === '/api/status') return jsonResponse(200, { authenticated: true })
+    if (pathname === '/api/workflow-catalog' && call.method === 'GET') return jsonResponse(200, catalogFixture())
+    if (pathname === '/api/tasks' && call.method === 'GET') return jsonResponse(200, { ok: true, tasks, total: tasks.length, counts: { total: tasks.length, byStatus: {} }, offset: 0, limit: 200 })
+    if (pathname === '/api/node-tasks' && call.method === 'POST') {
+      posted = JSON.parse(call.body)
+      tasks = [{ id: taskId, type: 'node', typeLabel: '通用任务', title: posted.title, status: 'running', statusLabel: '执行中', statusGroup: 'active', statusTone: 'info', origin: 'local', sourceLabel: '网页', summary: '', createdAt: now, updatedAt: now, fileCount: 0, selfChecked: false }]
+      return jsonResponse(201, { ok: true, task: { taskId, title: posted.title, description: posted.description, status: 'running', trigger: { kind: 'web' } } })
+    }
+    if (pathname === '/api/tasks/' + taskId) return jsonResponse(200, { ok: true, task: { ...tasks[0], description: posted.description, mode: 'local', executionLabel: '本机执行', files: [], result: { summary: '' } } })
+    return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: '未找到页面' } })
+  })
+  const { elements, document } = page
+  const catalogCalls = () => page.calls.filter(call => call.path === '/api/workflow-catalog')
+  assert.equal(catalogCalls().length, 1, '登录后加载一次任务流目录')
+  await fire(elements.get('open-composer'), 'click')
+  page.intervals[0].callback()
+  await settle()
+  assert.equal(catalogCalls().length, 1, '展开面板与三秒轮询都不重复拉取目录')
+  const select = elements.get('task-known-workflow')
+  const options = collectByTag(select, 'OPTION')
+  assert.deepEqual(options.map(option => option.value), ['', '0', '1', '2'])
+  assert.equal(options[1].textContent, '发布流程 · 本机工作站 · 本机')
+  assert.equal(options[2].textContent, '构建流程 · 构建节点 · 在线')
+  assert.equal(options[3].textContent, '打包流程 · 离线节点 · 离线')
+  const target = elements.get('task-target-node')
+  const workflowName = elements.get('task-workflow-name')
+  const template = elements.get('task-template')
+  const info = elements.get('task-workflow-info')
+  select.value = '0'
+  await fire(select, 'change')
+  assert.equal(target.value, LOCAL_NODE_ID, '选中自动回填目标节点')
+  assert.equal(workflowName.value, '发布流程', '选中自动回填工作流名称')
+  assert.equal(info.hidden, false)
+  for (const fragment of ['本机工作站', LOCAL_NODE_ID, '修订 3', '已完成自检', '本机']) assert.ok(textOf(info).includes(fragment), '节点信息含 ' + fragment)
+  assert.equal(template.hidden, false)
+  assert.equal(findByClass(template, 'template-prompt').textContent, '按流程完成发布。')
+  const fields = collectByTag(template, 'INPUT')
+  assert.equal(fields.length, 3)
+  assert.equal(fields[0].placeholder, '仓库地址')
+  assert.equal(fields[1].placeholder, '默认：main')
+  assert.equal(fields[2].placeholder, '目标环境')
+  assert.equal(fields[0].value, '', '模板字段不预填值，提交时再回退默认值')
+  assert.ok(textOf(template).includes('默认：staging'), 'hint 与默认值并存时另行提示默认值')
+  assert.ok(textOf(findByClass(template, 'template-field')).includes('*'), '必填且无默认值的项标注必填')
+  const title = elements.get('task-title')
+  const description = elements.get('task-description')
+  const composerError = elements.get('composer-error')
+  title.value = '模板提交'
+  await fire(elements.get('task-form'), 'submit')
+  assert.equal(posted, null, '必填缺失时不提交')
+  assert.equal(composerError.textContent, '请填写必填输入「仓库」')
+  assert.equal(document.activeElement, fields[0], '缺失项聚焦')
+  fields[0].value = '  https://example.test/repo.git  '
+  await fire(fields[0], 'input')
+  await fire(elements.get('task-form'), 'submit')
+  await settle()
+  assert.deepEqual(posted, { title: '模板提交', description: TEMPLATE_DESCRIPTION, targetNodeId: LOCAL_NODE_ID, workflowName: '发布流程' }, '按统一规则组装描述')
+  assert.equal(select.value, '', '提交成功后清空选择')
+  assert.equal(template.hidden, true, '提交成功后隐藏模板输入')
+  assert.equal(info.hidden, true)
+  assert.equal(textOf(template), '', '提交成功后清空模板输入')
+  assert.equal(target.value, '')
+  assert.equal(workflowName.value, '')
+  await fire(elements.get('open-composer'), 'click')
+  select.value = '0'
+  await fire(select, 'change')
+  const refilled = collectByTag(template, 'INPUT')
+  assert.equal(refilled[0].value, '', '重新选中后模板输入值重置')
+  refilled[0].value = 'https://example.test/repo.git'
+  await fire(refilled[0], 'input')
+  title.value = '模板补充提交'
+  description.value = '补充一句要求。'
+  await fire(elements.get('task-form'), 'submit')
+  await settle()
+  assert.equal(posted.description, TEMPLATE_DESCRIPTION + '\n\n补充说明：\n补充一句要求。', '有模板时描述作为补充说明拼接')
+})
+
+test('网页任务中心脚本：手动修改目标节点或工作流名称解除模板选择，精确匹配后重新选中', async () => {
+  const taskId = '88888888-8888-4888-8888-888888888888'
+  const remoteNodeId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const now = '2026-12-30T08:00:00.000Z'
+  let posted = null
+  let attempts = 0
+  const page = await loadTaskCenter(call => {
+    const pathname = new URL(call.path, 'http://localhost').pathname
+    if (pathname === '/api/status') return jsonResponse(200, { authenticated: true })
+    if (pathname === '/api/workflow-catalog' && call.method === 'GET') return jsonResponse(200, catalogFixture())
+    if (pathname === '/api/tasks' && call.method === 'GET') return jsonResponse(200, { ok: true, tasks: [], total: 0, counts: { total: 0, byStatus: {} }, offset: 0, limit: 200 })
+    if (pathname === '/api/node-tasks' && call.method === 'POST') {
+      attempts++
+      posted = JSON.parse(call.body)
+      return jsonResponse(201, { ok: true, task: { taskId, title: posted.title, description: posted.description, status: 'running', trigger: { kind: 'web' } } })
+    }
+    if (pathname === '/api/tasks/' + taskId) return jsonResponse(200, { ok: true, task: { id: taskId, type: 'node', typeLabel: '通用任务', title: posted.title, status: 'running', statusLabel: '执行中', statusGroup: 'active', statusTone: 'info', origin: 'local', sourceLabel: '网页', summary: '', createdAt: now, updatedAt: now, fileCount: 0, mode: 'local', executionLabel: '本机执行', files: [], result: { summary: '' } } })
+    return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: '未找到页面' } })
+  })
+  const { elements, document } = page
+  const select = elements.get('task-known-workflow')
+  const target = elements.get('task-target-node')
+  const workflowName = elements.get('task-workflow-name')
+  const template = elements.get('task-template')
+  const info = elements.get('task-workflow-info')
+  await fire(elements.get('open-composer'), 'click')
+  select.value = '0'
+  await fire(select, 'change')
+  assert.equal(template.hidden, false)
+  workflowName.value = '另一个流程'
+  await fire(workflowName, 'input')
+  assert.equal(select.value, '', '精确匹配失败时清空选择')
+  assert.equal(template.hidden, true, '解除选择后隐藏模板输入')
+  assert.equal(info.hidden, true, '解除选择后隐藏节点信息')
+  assert.equal(target.value, LOCAL_NODE_ID, '手填内容不被清空')
+  elements.get('task-title').value = '手填提交'
+  elements.get('task-description').value = '手填描述'
+  await fire(elements.get('task-form'), 'submit')
+  await settle()
+  assert.equal(attempts, 1)
+  assert.deepEqual(posted, { title: '手填提交', description: '手填描述', targetNodeId: LOCAL_NODE_ID, workflowName: '另一个流程' }, '解除选择后描述按手填原样提交')
+  await fire(elements.get('open-composer'), 'click')
+  target.value = LOCAL_NODE_ID
+  await fire(target, 'input')
+  assert.equal(select.value, '', '仅节点匹配不构成选中')
+  workflowName.value = '发布流程'
+  await fire(workflowName, 'input')
+  assert.equal(select.value, '0', '重新精确匹配后自动选中')
+  assert.equal(template.hidden, false)
+  assert.equal(info.hidden, false)
+  select.value = '1'
+  await fire(select, 'change')
+  assert.equal(target.value, remoteNodeId)
+  assert.equal(workflowName.value, '构建流程')
+  assert.equal(template.hidden, true, '无模板工作流不显示模板输入')
+  elements.get('task-title').value = '无模板提交'
+  await fire(elements.get('task-form'), 'submit')
+  assert.equal(attempts, 1, '无模板时描述仍必填')
+  assert.equal(elements.get('composer-error').textContent, '请输入任务描述')
+  assert.equal(document.activeElement, elements.get('task-description'))
+})
+
+test('网页任务中心脚本：任务流目录加载失败提示可读原因且不阻碍手填提交', async () => {
+  const page = await loadTaskCenter(call => {
+    const pathname = new URL(call.path, 'http://localhost').pathname
+    if (pathname === '/api/status') return jsonResponse(200, { authenticated: true })
+    if (pathname === '/api/workflow-catalog' && call.method === 'GET') return jsonResponse(503, { ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '服务繁忙' } })
+    if (pathname === '/api/tasks' && call.method === 'GET') return jsonResponse(200, { ok: true, tasks: [], total: 0, counts: { total: 0, byStatus: {} }, offset: 0, limit: 200 })
+    if (pathname === '/api/node-tasks' && call.method === 'POST') return jsonResponse(201, { ok: true, task: { taskId: '99999999-9999-4999-8999-999999999999', title: '手填任务', status: 'running' } })
+    return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: '未找到页面' } })
+  })
+  const { elements } = page
+  await fire(elements.get('open-composer'), 'click')
+  await settle()
+  const info = elements.get('task-workflow-info')
+  assert.equal(info.hidden, false)
+  assert.match(textOf(info), /工作流清单暂不可用/)
+  assert.match(textOf(info), /服务繁忙/)
+  assert.ok(textOf(info).includes('手动'))
+  const options = collectByTag(elements.get('task-known-workflow'), 'OPTION')
+  assert.deepEqual(options.map(option => option.value), ['' ], '加载失败时仅保留不指定选项')
+  elements.get('task-title').value = '手填任务'
+  elements.get('task-description').value = '目录坏了也能提交。'
+  elements.get('task-target-node').value = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  elements.get('task-workflow-name').value = '手填流程'
+  await fire(elements.get('task-form'), 'submit')
+  await settle()
+  const posted = page.calls.filter(call => call.path === '/api/node-tasks').map(call => JSON.parse(call.body))
+  assert.deepEqual(posted, [{ title: '手填任务', description: '目录坏了也能提交。', targetNodeId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', workflowName: '手填流程' }])
+  assert.equal(elements.get('global-message').hidden, false)
+})
+
+test('网页任务中心脚本：任务流目录未登录 401 时回到登录视图', async () => {
+  const page = await loadTaskCenter(call => {
+    const pathname = new URL(call.path, 'http://localhost').pathname
+    if (pathname === '/api/status') return jsonResponse(200, { authenticated: true })
+    if (pathname === '/api/workflow-catalog' && call.method === 'GET') return jsonResponse(401, { ok: false, error: { code: 'LOGIN_REQUIRED', message: '请先输入访问口令' } })
+    if (pathname === '/api/tasks' && call.method === 'GET') return jsonResponse(200, { ok: true, tasks: [], total: 0, counts: { total: 0, byStatus: {} }, offset: 0, limit: 200 })
+    return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: '未找到页面' } })
+  })
+  await settle()
+  assert.equal(page.elements.get('login-view').hidden, false)
+  assert.equal(page.elements.get('app-view').hidden, true)
+  assert.equal(page.elements.get('login-error').textContent, '登录已过期，请重新输入访问口令')
+})
+
+test('真实服务：未登录访问 /api/workflow-catalog 返回 401，登录后返回目录形状', async t => {
+  const h = await harness(t)
+  const anonymous = await fetch(h.base + '/api/workflow-catalog')
+  assert.equal(anonymous.status, 401)
+  const cookie = await login(h.base)
+  const data = await (await fetch(h.base + '/api/workflow-catalog', { headers: { cookie } })).json()
+  assert.equal(data.ok, true)
+  assert.equal(typeof data.localNodeId, 'string')
+  assert.ok(Array.isArray(data.workflows))
+})
+
+test('网页任务中心脚本：模板与补充说明拼装后超过 20000 字拦截提交，恰好 20000 字可提交', async () => {
+  const taskId = 'abcdef01-2345-4678-9abc-abcdef012345'
+  const now = '2026-12-31T08:00:00.000Z'
+  let posted = null
+  let attempts = 0
+  const page = await loadTaskCenter(call => {
+    const pathname = new URL(call.path, 'http://localhost').pathname
+    if (pathname === '/api/status') return jsonResponse(200, { authenticated: true })
+    if (pathname === '/api/workflow-catalog' && call.method === 'GET') return jsonResponse(200, catalogFixture())
+    if (pathname === '/api/tasks' && call.method === 'GET') return jsonResponse(200, { ok: true, tasks: [], total: 0, counts: { total: 0, byStatus: {} }, offset: 0, limit: 200 })
+    if (pathname === '/api/node-tasks' && call.method === 'POST') {
+      attempts++
+      posted = JSON.parse(call.body)
+      return jsonResponse(201, { ok: true, task: { taskId, title: posted.title, description: posted.description, status: 'running', trigger: { kind: 'web' } } })
+    }
+    if (pathname === '/api/tasks/' + taskId) return jsonResponse(200, { ok: true, task: { id: taskId, type: 'node', typeLabel: '通用任务', title: posted.title, status: 'running', statusLabel: '执行中', statusGroup: 'active', statusTone: 'info', origin: 'local', sourceLabel: '网页', summary: '', createdAt: now, updatedAt: now, fileCount: 0, mode: 'local', executionLabel: '本机执行', files: [], result: { summary: '' } } })
+    return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: '未找到页面' } })
+  })
+  const { elements, document } = page
+  const compose = value => ['任务输入：', '- 仓库：' + value, '- branch：main', '- 环境：staging'].join('\n') + '\n\n任务提示词：\n按流程完成发布。'
+  const separator = '\n\n补充说明：\n'
+  await fire(elements.get('open-composer'), 'click')
+  const select = elements.get('task-known-workflow')
+  select.value = '0'
+  await fire(select, 'change')
+  const fields = collectByTag(elements.get('task-template'), 'INPUT')
+  const title = elements.get('task-title')
+  const description = elements.get('task-description')
+  title.value = '长描述任务'
+  fields[0].value = 'x'.repeat(20001 - compose('').length)
+  await fire(fields[0], 'input')
+  await fire(elements.get('task-form'), 'submit')
+  assert.equal(attempts, 0, '最终描述超过 20000 字时不提交')
+  assert.match(elements.get('composer-error').textContent, /最终任务描述 20001 字，超过 20000 字上限/)
+  assert.equal(document.activeElement, description, '超限时聚焦补充说明')
+    const templateText = compose('x'.repeat(200))
+    fields[0].value = 'x'.repeat(200)
+    await fire(fields[0], 'input')
+    const extra = 'y'.repeat(20000 - templateText.length - separator.length)
+    description.value = extra
+    await fire(elements.get('task-form'), 'submit')
+    await settle()
+    assert.equal(attempts, 1, '恰好 20000 字可提交')
+    assert.equal(posted.description.length, 20000)
+    assert.equal(posted.description, templateText + separator + extra, '拼装结果与统一规则一致')
 })

@@ -88,14 +88,14 @@ const NODE_TASK_SKILL = [
   '- `resource`（默认）：对无名称任务做一次轻量本机适配推断，只依据任务与本机环境、资源和已发布可用工作流；只有本机存在与任务目标明确匹配且可用的已发布工作流时才判本机执行，否则广播。此路径只记录匹配提示，不绑定工作流流程。',
   '- `workflow-auto`：只能从调用方获准且匹配的已发布工作流中选择并绑定；匹配不到就广播，不回退通用任务。',
   '- `workflow-strict`：源节点不本机执行无名称任务；目标为本机时直接失败，否则广播。',
-  '- 工作流没有跨节点 ID，也没有全局工作流目录：任务只保存要求的名称，执行节点绑定自己本地同名已发布工作流的 ID 与修订；节点内未归档的已发布工作流名称唯一，不同节点可以同名。要让任务实际绑定工作流（含 flow），使用 `workflowName`、从工作流详情页发起，或使用 `workflow-auto`。',
+  '- 工作流没有跨节点 ID，也没有全局工作流目录：任务只保存要求的名称，执行节点绑定自己本地同名已发布工作流的 ID 与修订；节点内未归档的已发布工作流名称唯一，不同节点可以同名。要让任务实际绑定工作流（含 flow），使用 `workflowName`、从工作流详情页发起，或使用 `workflow-auto`。发起端可用已知工作流目录（RPC `workflow.catalog`、人工接口 `GET /api/workflow-catalog`）聚合本机可见与已关联节点发现摘要中的已发布工作流，选择后回填 `workflowName` 与目标节点。',
   '- 工作流调用范围（公开/本机/仅工作流指定/节点指定，默认本机）决定哪些源节点可调用该工作流；调用方是任务源节点，显式指定名称不能绕过节点名单。',
   '- `workflowMatched` 与匹配工作流字段只用于提示、搜索与展示；本机执行还是广播由工作模式、任务目标与工作流名称决定。',
   '- 工作流最终节点可以要求 AI 在交付前编写并运行校验程序；交付格式、长度等要求通过工作流任务与 AI 自检承担，内核不内置强制交付门控。',
   '',
   '## 节点关联、发现与安全',
   '- 关联需用对方节点地址与互联口令手工建立，不会自动发现局域网设备，也不能按节点名称查找节点。成功后双方保存独立关联凭据、交换发现信息并在重启后尝试重连。发起自己的任务不受“允许转发/允许执行”开关限制；允许执行会影响本机是否执行，允许转发只限制转发别人的邀请。',
-  '- 发现信息只包括节点基本信息（nodeId、名称、描述、地址、协议版本）与对当前调用方可见的已发布工作流摘要（名称、说明、修订、自检状态）；不包含工作流 ID、资源、权限、流程、调用范围名单、凭据或额外网络地址。节点可按精确 IP 或节点 ID 屏蔽入站节点协议请求；屏蔽不解除已有关联，也不影响本机主动访问对方。',
+  '- 发现信息只包括节点基本信息（nodeId、名称、描述、地址、协议版本）与对当前调用方可见的已发布工作流摘要（名称、说明、修订、自检状态、任务提示词模板 taskPromptTemplate）；不包含工作流 ID、资源、权限、流程、调用范围名单、凭据或额外网络地址。模板与其默认值会随发现交换发给允许调用该工作流的节点，不要放凭据等敏感值。节点可按精确 IP 或节点 ID 屏蔽入站节点协议请求；屏蔽不解除已有关联，也不影响本机主动访问对方。',
   '- 节点协议使用互联口令、关联凭据与任务临时凭据鉴权，但不提供传输加密，仅按可信局域网或 VPN 使用。节点协议版本为 5，关联节点需同一版本。任务与各类凭据遵循同一截止时间，过期后一律无效。',
   '- 轻量适配推断会向 DSH 的模型服务发送任务标题、描述与本机能力摘要（节点基本信息、环境信息含主机名、自检状态、资源、可见的已发布工作流摘要；不含凭据、口令或 IP 地址）；摘要不随邀请转发，也不写入任务快照。',
   '- 资源、权限、工作流、自检、调用范围与调度许可都是配置和检查提示：worker 以 danger-full-access 无人值守运行，没有强制动作白名单，任务工作区不是安全沙箱。策略开关与调用范围只对遵守协议的节点生效，不是对恶意节点的技术防御。调度许可只改变 worker 提示，不改变访问权限。',
@@ -298,8 +298,8 @@ export async function dispatchRpc(method, payload, { webServer, nodeService, tas
       return check
     }
     case 'nodeConfiguration.confirm': {
-      const view = await nodeConfiguration.confirmConfig({ config: payload?.config, expectedRevision: payload?.expectedRevision })
-      auditRpc(auditLog, 'config.confirm', { revision: view?.applied?.revision ?? null, expectedRevision: payload?.expectedRevision ?? null })
+      const view = await nodeConfiguration.confirmConfig({ config: payload?.config, expectedRevision: payload?.expectedRevision, resourceSecrets: payload?.resourceSecrets })
+      auditRpc(auditLog, 'config.confirm', { revision: view?.applied?.revision ?? null, expectedRevision: payload?.expectedRevision ?? null, resourceSecretCount: Object.keys(payload?.resourceSecrets || {}).length })
       return view
     }
     case 'nodeConfiguration.rotateToken':
@@ -356,16 +356,6 @@ export async function dispatchRpc(method, payload, { webServer, nodeService, tas
       auditRpc(auditLog, 'block.remove', { kind: payload?.kind ?? null, target: payload?.value ?? null })
       return result
     }
-    case 'nodeConfiguration.resourceSecret.set': {
-      const result = await nodeConfiguration.setResourceSecret(payload.resourceId, payload.value)
-      auditRpc(auditLog, 'resource.secret.set', { resourceId: payload?.resourceId ?? null })
-      return result
-    }
-    case 'nodeConfiguration.resourceSecret.remove': {
-      const result = await nodeConfiguration.removeResourceSecret(payload.resourceId)
-      auditRpc(auditLog, 'resource.secret.remove', { resourceId: payload?.resourceId ?? null })
-      return result
-    }
     case 'nodeConfiguration.resource.check': {
       const result = await nodeConfiguration.checkResource(payload.resourceId, { confirmWriteActions: payload?.confirmWriteActions === true })
       auditRpc(auditLog, 'resource.check', { resourceId: payload?.resourceId ?? null, status: result?.status ?? null })
@@ -373,6 +363,8 @@ export async function dispatchRpc(method, payload, { webServer, nodeService, tas
     }
     case 'workflows.list':
       return nodeConfiguration.workflowsView()
+    case 'workflow.catalog':
+      return nodeService.taskWorkflowCatalog()
     case 'workflow.save': {
       const view = await nodeConfiguration.saveWorkflow(payload.workflow, { expectedRevision: payload.expectedRevision })
       auditRpc(auditLog, 'workflow.save', { workflowId: view?.id ?? null, revision: view?.draft?.revision ?? null })

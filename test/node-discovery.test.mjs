@@ -82,7 +82,8 @@ test('normalizeDiscovery 归一、截断并拒绝非法输入', () => {
   assert.equal(valid.protocolVersion, 5)
   assert.equal(valid.generatedAt, '2026-01-01T00:00:00.000Z')
   assert.equal(valid.workflows.length, 200)
-  assert.deepEqual(Object.keys(valid.workflows[0]).sort(), ['description', 'name', 'revision', 'selfChecked'])
+  assert.deepEqual(Object.keys(valid.workflows[0]).sort(), ['description', 'name', 'revision', 'selfChecked', 'taskPromptTemplate'])
+  assert.equal(valid.workflows[0].taskPromptTemplate, null)
   assert.equal(valid.workflows[0].selfChecked, true)
   assert.equal(valid.workflows[1].selfChecked, false)
   assert.equal(normalizeDiscovery(null), null)
@@ -92,11 +93,25 @@ test('normalizeDiscovery 归一、截断并拒绝非法输入', () => {
   assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 0 }), null)
   const noWorkflows = normalizeDiscovery({ nodeId, protocolVersion: 5, workflows: [null, 3, { name: '' }, { name: 'ok' }] })
   assert.equal(noWorkflows.workflows.length, 1)
-  assert.deepEqual(noWorkflows.workflows[0], { name: 'ok', description: '', revision: 0, selfChecked: false })
+  assert.deepEqual(noWorkflows.workflows[0], { name: 'ok', description: '', revision: 0, selfChecked: false, taskPromptTemplate: null })
   assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 5, baseUrl: 'ftp://x/' }).baseUrl, '')
   assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 5, baseUrl: 'http://user:pass@example.com/path' }).baseUrl, '')
   assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 5, baseUrl: 'https://user@example.com/' }).baseUrl, '')
   assert.equal(normalizeDiscovery({ nodeId, protocolVersion: 5, baseUrl: 'http://example.com:8080/ok' }).baseUrl, 'http://example.com:8080/ok')
+  const withTemplate = normalizeDiscovery({ nodeId, protocolVersion: 5, workflows: [
+    { name: 'tpl-a', taskPromptTemplate: { prompt: '  ' + 'p'.repeat(9000) + '  ', inputs: [{ label: ' branch ', hint: ' ' + 'h'.repeat(300), default: 'main' }, { label: 'branch', hint: 'dup' }, { label: '  ', hint: 'x' }, 'bad', { label: 'mode', defaultValue: 'fast', default: 'slow', required: 'yes' }, { label: 'strict', required: true }] } },
+    { name: 'tpl-b', taskPromptTemplate: 'not-an-object' },
+    { name: 'tpl-c', taskPromptTemplate: { prompt: '   ', inputs: [{ label: '' }] } },
+  ] })
+  assert.equal(withTemplate.workflows[0].taskPromptTemplate.prompt.length, 8000)
+  assert.deepEqual(withTemplate.workflows[0].taskPromptTemplate.inputs, [
+    { label: 'branch', hint: 'h'.repeat(200), defaultValue: 'main', required: false },
+    { label: 'mode', hint: '', defaultValue: 'fast', required: false },
+    { label: 'strict', hint: '', defaultValue: '', required: true },
+  ])
+  assert.equal(withTemplate.workflows[1].taskPromptTemplate, null)
+  assert.equal(withTemplate.workflows[2].taskPromptTemplate, null)
+  assert.ok(withTemplate.workflows.every(item => 'taskPromptTemplate' in item))
 })
 
 test('discoveryFor 按调用方过滤四档范围并隐藏草稿与归档', async t => {
@@ -118,7 +133,7 @@ test('discoveryFor 按调用方过滤四档范围并隐藏草稿与归档', asyn
   const remoteNames = forRemote.workflows.map(item => item.name)
   assert.deepEqual(remoteNames, ['alpha-public', 'delta-nodes', 'gamma-explicit'])
   assert.equal(remoteNames.includes('epsilon-default-scope'), false)
-  for (const item of forRemote.workflows) assert.deepEqual(Object.keys(item).sort(), ['description', 'name', 'revision', 'selfChecked'])
+  for (const item of forRemote.workflows) assert.deepEqual(Object.keys(item).sort(), ['description', 'name', 'revision', 'selfChecked', 'taskPromptTemplate'])
   const serialized = JSON.stringify(forRemote)
   assert.equal(serialized.includes('"access"'), false)
   assert.equal(serialized.includes('nodeIds'), false)
@@ -323,7 +338,7 @@ test('identity 与 discovery 响应只含归一后的摘要字段', async t => {
   const identity = await (await fetch(a.base + '/api/node/v1/identity', { headers: authorized(token) })).json()
   assert.equal(identity.nodeId, a.node.nodeId)
   assert.equal(identity.name, '摘要甲')
-  assert.deepEqual(identity.workflows, [{ name: 'sum-public', description: 'd', revision: 1, selfChecked: false }])
+  assert.deepEqual(identity.workflows, [{ name: 'sum-public', description: 'd', revision: 1, selfChecked: false, taskPromptTemplate: null }])
   const discoveryResponse = await fetch(a.base + '/api/node/v1/discovery', {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...authorized(token) },
@@ -332,7 +347,7 @@ test('identity 与 discovery 响应只含归一后的摘要字段', async t => {
   assert.equal(discoveryResponse.status, 200)
   const discoveryBody = await discoveryResponse.json()
   assert.equal(discoveryBody.protocolVersion, 5)
-  assert.deepEqual(discoveryBody.discovery.workflows, [{ name: 'sum-public', description: 'd', revision: 1, selfChecked: false }])
+  assert.deepEqual(discoveryBody.discovery.workflows, [{ name: 'sum-public', description: 'd', revision: 1, selfChecked: false, taskPromptTemplate: null }])
   const text = JSON.stringify(identity) + JSON.stringify(discoveryBody)
   assert.equal(text.includes(secret), false)
   assert.equal(text.includes('owner-secret'), false)
@@ -361,4 +376,25 @@ test('超过 1MB 的发现交换载荷可以成功', async t => {
   assert.equal(peerA.discovery.workflows.length, 200)
   assert.equal(peerA.discovery.workflows[0].description.length, 4000)
   assert.equal(peerA.discoveryError, null)
+})
+test('任务提示词模板随 discoveryFor 与关联发现交换携带且发布后冻结', async t => {
+  const a = await startNode(t, 'tpl-a')
+  const b = await startNode(t, 'tpl-b')
+  const normalized = { prompt: '在 {{branch}} 上完成修复并回报', inputs: [{ label: 'branch', hint: '目标分支', defaultValue: 'main', required: true }] }
+  const saved = await a.config.saveWorkflow({ name: 'tpl-flow', description: '带模板流程', access: { scope: 'public' }, taskPromptTemplate: { prompt: ' 在 {{branch}} 上完成修复并回报 ', inputs: [{ label: 'branch', hint: '目标分支', default: 'main', required: true }, { label: 'branch', hint: '重复只留第一个' }, { label: '   ', hint: '空标签丢弃' }] } })
+  assert.deepEqual(saved.draft.taskPromptTemplate, normalized)
+  await a.config.publishWorkflow(saved.id)
+  const record = a.config.state.workflows.records[saved.id]
+  assert.equal(record.published.templateId, undefined, '发布仍不携带旧执行模板')
+  const summary = a.config.discoveryFor(randomUUID()).workflows.find(item => item.name === 'tpl-flow')
+  assert.deepEqual(summary.taskPromptTemplate, record.published.taskPromptTemplate)
+  assert.notEqual(summary.taskPromptTemplate, record.published.taskPromptTemplate)
+  await a.node.addPeer(b.base, b.linkToken)
+  await b.node.addPeer(a.base, a.linkToken)
+  const peersB = await b.node.peersView()
+  const peerA = peersB.find(peer => peer.nodeId === a.node.nodeId)
+  assert.deepEqual(peerA.discovery.workflows.find(item => item.name === 'tpl-flow').taskPromptTemplate, normalized)
+  await a.config.saveWorkflow({ id: saved.id, taskPromptTemplate: { prompt: '草稿改后的模板', inputs: [] } }, { expectedRevision: saved.draft.revision })
+  const after = a.config.discoveryFor(randomUUID()).workflows.find(item => item.name === 'tpl-flow')
+  assert.deepEqual(after.taskPromptTemplate, normalized, '发现摘要仍来自冻结的发布模板')
 })

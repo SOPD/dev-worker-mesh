@@ -83,6 +83,7 @@ window.__ModuleLoader__.load({
       .bp-subcard{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:10px;padding:12px;min-width:0;}
       .bp-subcard + .bp-subcard{margin-top:10px;}
       .bp-subcard h4{margin:0 0 8px;font-size:13px;font-weight:600;}
+      .bp-setting + .bp-subcard{margin-top:10px;}
       .bp-hint{display:block;min-width:0;font-size:12px;color:var(--dsw-alias-label-secondary);}
       .bp-hint.bp-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
       p.bp-hint{margin:6px 0 0;}
@@ -182,9 +183,9 @@ window.__ModuleLoader__.load({
       .bp-wf-editor-badges{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;}
       .bp-wf-editor-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
       .bp-seg{display:inline-flex;gap:3px;padding:3px;border:1px solid var(--dsw-alias-border-l1);border-radius:9px;background:var(--dsw-alias-bg-layer-2);max-width:100%;flex-wrap:wrap;}
-      .bp-seg-btn{border:1px solid transparent;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);padding:4px 12px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap;}
-      .bp-seg-btn:hover{color:var(--dsw-alias-label-primary);}
-      .bp-seg-btn.on{background:var(--dsw-alias-bg-layer-1);border-color:var(--dsw-alias-border-l1);color:var(--dsw-alias-label-primary);font-weight:600;}
+      .bp-seg-btn{border:1px solid var(--dsw-alias-border-l1);border-radius:7px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);padding:4px 12px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap;}
+      .bp-seg-btn:hover{border-color:var(--dsw-alias-border-l2);}
+      .bp-seg-btn.on{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary);font-weight:600;}
       .bp-seg-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px;}
       .bp-wf-back{display:none;align-self:flex-start;}
       .bp-wf-empty{padding:32px 18px;text-align:center;}
@@ -498,6 +499,94 @@ window.__ModuleLoader__.load({
       return parts.length ? parts.join(' · ') : '—'
     }
 
+    const TASK_TEMPLATE_INPUT_LIMIT = 12
+    const TASK_TEMPLATE_PROMPT_LIMIT = 8000
+    const TASK_TEMPLATE_LABEL_LIMIT = 80
+    const TASK_TEMPLATE_HINT_LIMIT = 200
+    const TASK_TEMPLATE_DEFAULT_LIMIT = 500
+    const templateTextValue = (value, limit) => String(value ?? '').slice(0, limit)
+    const templateEditorDraft = template => ({
+      prompt: templateTextValue(template?.prompt, TASK_TEMPLATE_PROMPT_LIMIT),
+      inputs: (Array.isArray(template?.inputs) ? template.inputs : []).slice(0, TASK_TEMPLATE_INPUT_LIMIT).map(item => ({
+        label: templateTextValue(item?.label, TASK_TEMPLATE_LABEL_LIMIT),
+        hint: templateTextValue(item?.hint, TASK_TEMPLATE_HINT_LIMIT),
+        defaultValue: templateTextValue(item?.defaultValue, TASK_TEMPLATE_DEFAULT_LIMIT),
+        required: item?.required === true,
+      })),
+    })
+    const normalizeTaskPromptTemplate = template => {
+      const inputs = []
+      const seen = new Set()
+      for (const item of templateEditorDraft(template).inputs) {
+        const label = item.label.trim()
+        if (!label && !item.hint && !item.defaultValue && !item.required) continue
+        if (label && seen.has(label)) continue
+        if (label) seen.add(label)
+        inputs.push({ ...item, label })
+      }
+      return { prompt: templateTextValue(template?.prompt, TASK_TEMPLATE_PROMPT_LIMIT).trim(), inputs }
+    }
+    const taskTemplateInputValues = (template, values) => normalizeTaskPromptTemplate(template).inputs.map((input, index) => ({
+      label: input.label,
+      required: input.required,
+      value: String(values?.[index] ?? '').trim() || input.defaultValue.trim(),
+    }))
+    const composeTaskTemplateText = (template, values) => {
+      if (!template || typeof template !== 'object') return ''
+      const blocks = []
+      const lines = taskTemplateInputValues(template, values).filter(item => item.value).map(item => '- ' + item.label + '：' + item.value)
+      if (lines.length) blocks.push('任务输入：\n' + lines.join('\n'))
+      const prompt = String(template?.prompt ?? '').trim()
+      if (prompt) blocks.push('任务提示词：\n' + prompt)
+      return blocks.join('\n\n')
+    }
+    const missingTaskTemplateInput = (template, values) => {
+      if (!template || typeof template !== 'object') return ''
+      const items = taskTemplateInputValues(template, values)
+      const index = items.findIndex(item => item.required && !item.value)
+      if (index < 0) return ''
+      return items[index].label || '第 ' + (index + 1) + ' 项'
+    }
+    const composeTaskDescription = (template, values, supplement) => {
+      const note = String(supplement ?? '').trim()
+      if (!template || typeof template !== 'object') return note
+      return composeTaskTemplateText(template, values) + (note ? '\n\n补充说明：\n' + note : '')
+    }
+    const TASK_DESCRIPTION_LIMIT = 20000
+    const taskDescriptionLengthError = text => {
+      const length = String(text ?? '').length
+      if (length <= TASK_DESCRIPTION_LIMIT) return ''
+      return '最终任务描述 ' + length + ' 字，超过 ' + TASK_DESCRIPTION_LIMIT + ' 字上限，提交会被截断，请精简描述。'
+    }
+    const taskCatalogKey = (nodeId, workflowName) => String(nodeId || '') + '/' + String(workflowName || '')
+
+    function TaskTemplateFields({ template, values, onChangeValue }) {
+      const rows = normalizeTaskPromptTemplate(template).inputs.map((input, index) => ({
+        input,
+        index,
+        meta: [input.hint, input.required ? '必填项' : '可留空', input.defaultValue ? '默认：' + input.defaultValue : ''].filter(Boolean).join(' · '),
+      }))
+      const prompt = String(template?.prompt ?? '').trim()
+      return h('div', { className: 'bp-subcard' },
+        h('div', { className: 'bp-row bp-row-between' },
+          h('strong', { style: { fontSize: '13px' } }, '任务提示词模板'),
+          h('span', { className: 'bp-hint' }, '未填写用默认值'),
+        ),
+        prompt ? h('div', { className: 'bp-setting-detail', style: { marginTop: '8px' } }, prompt) : null,
+        rows.map(({ input, index, meta }) => h('div', { key: 'bp-template-input-' + index, className: 'bp-setting' },
+          h('div', { className: 'bp-setting-line' },
+            h('span', { className: 'bp-setting-title' }, input.label || '输入 ' + (index + 1)),
+            h('div', { className: 'bp-setting-control' }, h(TextInput, {
+              value: values?.[index] ?? '',
+              placeholder: input.defaultValue || '可留空',
+              onChange: value => onChangeValue(index, value),
+            })),
+          ),
+          meta ? h('span', { className: 'bp-setting-hint', title: meta }, meta) : null,
+        )),
+      )
+    }
+
     const DWM_ICON_NODES = [
       [15.46, 8.41, 2.45],
       [5.46, 16.79, 2.46],
@@ -567,7 +656,15 @@ window.__ModuleLoader__.load({
       const allowed = WRITE_VERIFICATION_ACTIONS[resource?.kind] || VERIFIABLE_ACTIONS_FALLBACK
       return (resource?.ceiling || []).some(item => allowed.includes(item?.action))
     }
-    const resourcesNeedWriteConfirm = resources => (resources || []).some(resource => resourceNeedsWriteConfirm(resource))
+const resourcesNeedWriteConfirm = resources => (resources || []).some(resource => resourceNeedsWriteConfirm(resource))
+    const buildSecretPayload = secrets => {
+      const payload = {}
+      for (const [resourceId, value] of Object.entries(secrets || {})) {
+        const trimmed = (value || '').trim()
+        if (trimmed) payload[resourceId] = trimmed
+      }
+      return payload
+    }
     const WRITE_CONFIRM_WARNING = '本次自检包含可真实验证的写入能力。自检会真实执行这些已声明的写入能力：在工作区中修改文件、执行本地提交或 SVN 提交；' +
       '这可能产生不可回滚的提交与变更，SVN 提交会进入仓库历史，即使删除内容历史记录仍会保留。' +
       '自检完成后会尽力回滚/清理；无法回滚时会报告发生了什么和残留位置，需要手动处理。确定继续吗？'
@@ -681,6 +778,9 @@ window.__ModuleLoader__.load({
       const [newDescription, setNewDescription] = useState('')
       const [newTargetNodeId, setNewTargetNodeId] = useState('')
       const [newWorkflowName, setNewWorkflowName] = useState('')
+      const [catalog, setCatalog] = useState([])
+      const [catalogLocalNodeId, setCatalogLocalNodeId] = useState('')
+      const [templateValues, setTemplateValues] = useState([])
       const [submitting, setSubmitting] = useState(false)
       const [tasks, setTasks] = useState([])
       const [counts, setCounts] = useState(null)
@@ -697,6 +797,7 @@ window.__ModuleLoader__.load({
       const detailRequest = useRef(0)
       const previousFilter = useRef('')
       const autoOpened = useRef(false)
+      const catalogRequested = useRef(false)
 
       useEffect(() => {
         const timer = setTimeout(() => setAppliedQuery(query.trim()), 220)
@@ -777,6 +878,19 @@ window.__ModuleLoader__.load({
         if (tasks.length === 0 && !filtered && !selectedId) setComposerOpen(true)
       }, [loaded])
 
+      const loadCatalog = async () => {
+        try {
+          const result = await rpc('workflow.catalog')
+          setCatalog(Array.isArray(result?.workflows) ? result.workflows : [])
+          setCatalogLocalNodeId(result?.localNodeId || '')
+        } catch (error) { setError('读取已知任务流失败：' + error.message) }
+      }
+      useEffect(() => {
+        if (!composerOpen || catalogRequested.current) return
+        catalogRequested.current = true
+        loadCatalog()
+      }, [composerOpen])
+
       const refreshNow = async () => {
         if (refreshing) return
         setRefreshing(true)
@@ -793,16 +907,19 @@ window.__ModuleLoader__.load({
         setDetailError('')
       }
       const submitTask = async () => {
-        if (submitting || !newTitle.trim() || !newDescription.trim()) return
+        if (submitting || !newTitle.trim()) return
+        if (missingTemplateInput) { setError('必填输入「' + missingTemplateInput + '」还没有值。'); return }
+        if (descriptionError) { setError(descriptionError); return }
+        if (!composedDescription.trim()) { setError('请填写任务描述。'); return }
         setError(''); setSubmitting(true)
         try {
-          const payload = { title: newTitle.trim(), description: newDescription.trim() }
+          const payload = { title: newTitle.trim(), description: composedDescription }
           const targetNodeId = newTargetNodeId.trim()
           const workflowName = newWorkflowName.trim()
           if (targetNodeId) payload.targetNodeId = targetNodeId
           if (workflowName) payload.workflowName = workflowName
           const created = await rpc('node.task.submit', payload)
-          setNewTitle(''); setNewDescription(''); setNewTargetNodeId(''); setNewWorkflowName(''); setComposerOpen(false)
+          setNewTitle(''); setNewDescription(''); setNewTargetNodeId(''); setNewWorkflowName(''); setTemplateValues([]); setComposerOpen(false)
           setQuery(''); setAppliedQuery(''); setStatus('all')
           setSelectedId(created.taskId); setSelected(null); setDetailLoading(true); setDetailError('')
           setReloadTick(current => current + 1)
@@ -818,16 +935,73 @@ window.__ModuleLoader__.load({
       }
       const totalAll = counts?.total ?? total
       const resultLabel = filtered ? '筛选出 ' + total + ' 项 / 全部 ' + totalAll + ' 项' : '共 ' + total + ' 项'
+      const isLocalCatalogNode = item => item?.local === true || (Boolean(catalogLocalNodeId) && item?.nodeId === catalogLocalNodeId)
+      const catalogStateLabel = item => isLocalCatalogNode(item) ? '本机' : item?.online === true ? '在线' : '离线'
+      const manualTarget = newTargetNodeId.trim()
+      const manualWorkflow = newWorkflowName.trim()
+      const selectedCatalog = manualTarget && manualWorkflow
+        ? catalog.find(item => item?.nodeId === manualTarget && item?.workflowName === manualWorkflow) || null
+        : null
+      const selectedCatalogKey = selectedCatalog ? taskCatalogKey(selectedCatalog.nodeId, selectedCatalog.workflowName) : ''
+      const selectedTemplate = selectedCatalog?.taskPromptTemplate && typeof selectedCatalog.taskPromptTemplate === 'object' ? selectedCatalog.taskPromptTemplate : null
+      const composedDescription = composeTaskDescription(selectedTemplate, templateValues, newDescription)
+      const missingTemplateInput = missingTaskTemplateInput(selectedTemplate, templateValues)
+      const descriptionError = taskDescriptionLengthError(composedDescription)
+      const canSubmitTask = !submitting && Boolean(newTitle.trim()) && Boolean(composedDescription.trim()) && !missingTemplateInput && !descriptionError
+      const chooseCatalog = key => {
+        setTemplateValues([])
+        const item = catalog.find(entry => taskCatalogKey(entry.nodeId, entry.workflowName) === key)
+        setNewTargetNodeId(item?.nodeId || '')
+        setNewWorkflowName(item?.workflowName || '')
+      }
+      const setTemplateValue = (index, value) => setTemplateValues(current => { const next = [...current]; next[index] = value; return next })
+      useEffect(() => { setTemplateValues(current => current.length ? [] : current) }, [selectedCatalogKey])
+      const catalogGroups = []
+      for (const item of catalog) {
+        const nodeId = String(item?.nodeId || '')
+        const group = catalogGroups.find(entry => entry.nodeId === nodeId)
+        if (group) { group.items.push(item); continue }
+        catalogGroups.push({ nodeId, label: String(item?.nodeName || nodeId || '未命名节点'), state: catalogStateLabel(item), items: [item] })
+      }
+      const catalogInfo = selectedCatalog ? [
+        ['节点', selectedCatalog.nodeName || '未命名节点'],
+        ['节点 ID', selectedCatalog.nodeId || '—'],
+        ['连接状态', catalogStateLabel(selectedCatalog)],
+        ['工作流', (selectedCatalog.workflowName || '未命名工作流') + ' · 修订 ' + (selectedCatalog.revision ?? '—')],
+        ['自检', selectedCatalog.selfChecked === true ? '已完成自检' : '未自检'],
+        selectedCatalog.lastConnectedAt ? ['最近连接', fmtTime(selectedCatalog.lastConnectedAt)] : null,
+        selectedCatalog.description ? ['说明', selectedCatalog.description] : null,
+      ].filter(Boolean) : []
       const composer = h(SectionCard, {
         title: '提交新任务',
         className: 'bp-composer',
+        actions: h('button', { type: 'button', className: 'bp-btn sm', onClick: loadCatalog }, '刷新任务流'),
       },
         h(Field, { label: '任务名称' }, h(TextInput, { value: newTitle, onChange: setNewTitle, placeholder: '例如：检查风控前端 bug' })),
-        h(Field, { label: '任务描述', hint: '说明目标、背景和验收标准。' }, h(TextArea, { value: newDescription, rows: 4, placeholder: '写下要完成的事情', onChange: setNewDescription })),
+        h(Field, { label: '已知任务流', hint: '选择后自动填入目标与工作流。' }, h('select', {
+          className: 'bp-select', value: selectedCatalogKey, 'aria-label': '从已知任务流选择', onChange: e => chooseCatalog(e.target.value),
+        },
+          h('option', { value: '' }, '不指定（自动判断）'),
+          catalogGroups.map(group => h('optgroup', { key: group.nodeId, label: group.label + ' · ' + group.state },
+            group.items.map(item => h('option', {
+              key: taskCatalogKey(item.nodeId, item.workflowName),
+              value: taskCatalogKey(item.nodeId, item.workflowName),
+            }, String(item.workflowName || '未命名工作流') + ' · 修订 ' + (item.revision ?? '—') + ' · ' + catalogStateLabel(item)))),
+          )),
+        ),
+        catalogInfo.length ? h('div', { className: 'bp-subcard' },
+          h('dl', { className: 'bp-kv' }, catalogInfo.flatMap(([label, value], index) => [
+            h('dt', { key: 'catalog-dt-' + index }, label),
+            h('dd', { key: 'catalog-dd-' + index }, value),
+          ])),
+        ) : null,
+        selectedTemplate ? h(TaskTemplateFields, { template: selectedTemplate, values: templateValues, onChangeValue: setTemplateValue }) : null,
+        h(Field, { label: '任务描述', hint: selectedTemplate ? '可留空，由模板项组成。' : '说明目标、背景和验收标准。' }, h(TextArea, { value: newDescription, rows: 4, placeholder: selectedTemplate ? '补充说明（可留空）' : '写下要完成的事情', onChange: setNewDescription })),
+        descriptionError ? h('div', { className: 'bp-banner err inline' }, descriptionError) : null,
         h(Field, { label: '目标节点', hint: '留空自动判断；填写仅该节点接取。' }, h(TextInput, { value: newTargetNodeId, onChange: setNewTargetNodeId, placeholder: '节点 UUID' })),
         h(Field, { label: '工作流名称', hint: '留空自动匹配；填写仅同名工作流。' }, h(TextInput, { value: newWorkflowName, onChange: setNewWorkflowName, placeholder: '已发布工作流名' })),
         h('div', { className: 'bp-actions bp-actions-right' },
-          h('button', { type: 'button', className: 'bp-btn primary', disabled: submitting || !newTitle.trim() || !newDescription.trim(), onClick: submitTask }, submitting ? '正在提交…' : '提交任务'),
+          h('button', { type: 'button', className: 'bp-btn primary', disabled: !canSubmitTask, onClick: submitTask }, submitting ? '正在提交…' : '提交任务'),
           h('button', { type: 'button', className: 'bp-btn ghost', disabled: submitting, onClick: () => setComposerOpen(false) }, '取消'),
         ),
       )
@@ -915,6 +1089,7 @@ window.__ModuleLoader__.load({
           setView(next); setDraft(desired)
           setCheckInfo(next.check ? { key: JSON.stringify(desired), check: next.check } : null)
           setToken('')
+          setSecrets({})
           setPeers(Array.isArray(peerResult?.peers) ? peerResult.peers : [])
           setBlocks(Array.isArray(blockResult?.blocks) ? blockResult.blocks : [])
         } catch (error) { setError(error.message) }
@@ -929,6 +1104,8 @@ window.__ModuleLoader__.load({
       }
       if (!view || !draft) return h('div', { className: 'bp-card bp-empty' }, '正在读取节点配置…')
       const dirty = JSON.stringify(draft) !== JSON.stringify(view.desired)
+      const hasPendingSecrets = Object.values(secrets).some(value => (value || '').trim())
+      const unsaved = dirty || hasPendingSecrets
       const status = view.status || {}
       const statusTone = status.state === 'ready' ? 'ok' : status.state === 'degraded' ? 'warn' : status.state === 'unchecked' ? 'info' : 'bad'
       const models = Array.isArray(view.modelCatalog?.models) ? view.modelCatalog.models : []
@@ -941,28 +1118,52 @@ window.__ModuleLoader__.load({
         const desired = clone(next.desired)
         setView(next); setDraft(desired)
         setCheckInfo(next.check ? { key: JSON.stringify(desired), check: next.check } : null)
+        setSecrets({})
         if (message) notify(message)
       }
+      const syncFromView = next => {
+        const desired = clone(next.desired)
+        setView(next); setDraft(desired)
+        setCheckInfo(next.check ? { key: JSON.stringify(desired), check: next.check } : null)
+      }
+      const authSecretState = (draft, resourceId) => {
+        const resource = draft.resources.find(item => item.id === resourceId)
+        if (!resource || resource.auth.method === 'none') return { saved: false, needsInput: false }
+        const persistedResource = view.desired?.resources?.find(item => item.id === resourceId)
+        const configured = view.resourceSecrets?.[resourceId]?.configured === true
+        const saved = Boolean(persistedResource) && configured && persistedResource.auth?.method === resource.auth.method
+        return { saved, needsInput: !saved }
+      }
       const checkNow = async () => {
+        if (unsaved) return
         const snapshot = clone(draft)
         const needsWriteConfirm = resourcesNeedWriteConfirm(snapshot.resources)
         if (needsWriteConfirm && !(await confirm(writeConfirmOptions))) return
         setError(''); setBusy(true)
         try {
-          const check = await rpc('nodeConfiguration.check', needsWriteConfirm ? { config: snapshot, confirmWriteActions: true } : { config: snapshot })
+          const check = await rpc('nodeConfiguration.check', needsWriteConfirm ? { confirmWriteActions: true } : {})
           setCheckInfo({ key: JSON.stringify(snapshot), check })
           notify(check.ok ? '自检通过。' : '自检完成，存在提示，可查看结果。')
         } catch (error) { setError(error.message) } finally { setBusy(false) }
       }
       const confirmApply = async () => {
+        if (unsaved) {
+          const missing = draft.resources.find(resource => authSecretState(draft, resource.id).needsInput && !(secrets[resource.id] || '').trim())
+          if (missing) {
+            setExpandedResources(current => current[missing.id] === true ? current : { ...current, [missing.id]: true })
+            setError('请填写「' + (missing.name || '未命名资源') + '」的登录凭据，随保存一并写入。')
+            return
+          }
+        }
         setError(''); setBusy(true)
         try {
-          const result = await rpc('nodeConfiguration.confirm', { config: draft, expectedRevision: draft.revision })
-          applyView(result, '节点配置已生效。')
+          const savePayload = { config: draft, expectedRevision: draft.revision, resourceSecrets: buildSecretPayload(secrets) }
+          const result = await rpc('nodeConfiguration.confirm', savePayload)
+          applyView(result, '节点配置已保存并生效。')
         } catch (error) {
           setError(error.message)
           if (error.code === 'NODE_APPLY_FAILED') {
-            try { applyView(await rpc('nodeConfiguration.get')) } catch {}
+            try { syncFromView(await rpc('nodeConfiguration.get')) } catch {}
           }
         } finally { setBusy(false) }
       }
@@ -978,17 +1179,20 @@ window.__ModuleLoader__.load({
         const appliedResource = (view.applied?.resources || []).find(item => item.id === id)
         const needsWriteConfirm = resourceNeedsWriteConfirm(appliedResource)
         if (needsWriteConfirm && !(await confirm(writeConfirmOptions))) return
-        act(async () => {
-          await rpc('nodeConfiguration.resource.check', needsWriteConfirm ? { resourceId: id, confirmWriteActions: true } : { resourceId: id })
+        setError(''); setBusy(true)
+        try {
+          const check = await rpc('nodeConfiguration.resource.check', needsWriteConfirm ? { resourceId: id, confirmWriteActions: true } : { resourceId: id })
+          setView(current => {
+            if (!current) return current
+            const appliedRevision = current.applied?.revision
+            const base = current.appliedCheck?.revision === appliedRevision
+              ? current.appliedCheck
+              : { revision: appliedRevision, items: [], model: {}, resources: {} }
+            return { ...current, appliedCheck: { ...base, resources: { ...(base.resources || {}), [id]: check } } }
+          })
           notify('资源检查已更新。')
-        })
+        } catch (error) { setError(error.message) } finally { setBusy(false) }
       }
-      const saveSecret = (resource, value) => act(async () => {
-        await rpc('nodeConfiguration.resourceSecret.set', { resourceId: resource.id, value })
-        setSecrets(current => ({ ...current, [resource.id]: '' }))
-        notify('凭据已保存，不回显。')
-      })
-      const removeSecret = resource => act(async () => { await rpc('nodeConfiguration.resourceSecret.remove', { resourceId: resource.id }); notify('凭据已移除。') })
       const revealAccessToken = async () => {
         if (busy) return
         if (token) { setToken(''); return }
@@ -1111,24 +1315,25 @@ window.__ModuleLoader__.load({
       const removeResource = id => {
         change(next => { next.resources = next.resources.filter(item => item.id !== id) })
         setExpandedResources(current => { const next = { ...current }; delete next[id]; return next })
+        setSecrets(current => { const next = { ...current }; delete next[id]; return next })
       }
       const toggleResourceExpanded = id => setExpandedResources(current => ({ ...current, [id]: !current[id] }))
       const draftKey = JSON.stringify(draft)
       const checkFresh = checkInfo !== null && checkInfo.key === draftKey
-      const checkBadge = checkFresh ? (checkInfo.check?.ok === true
+      const checkBadge = checkFresh && !unsaved ? (checkInfo.check?.ok === true
         ? h(Badge, { tone: 'ok' }, '自检通过')
         : h(Badge, { tone: 'bad' }, '自检未通过'))
-        : checkInfo || dirty ? h(Badge, { tone: 'bad' }, '设置已变更，需重新自检')
+        : checkInfo || unsaved ? h(Badge, { tone: 'bad' }, '设置已变更，需保存后重新自检')
         : h(Badge, { tone: 'info' }, '尚未自检')
-      const stageBadge = dirty ? '待确认' : appliedCurrent ? '已生效' : '待生效'
-      const stageTone = dirty || !appliedCurrent ? 'warn' : 'ok'
-      const stageLabel = dirty ? '有未确认的修改' : appliedCurrent ? '当前配置已生效。' : '上次确认未能生效，可重试。'
-      const stageHint = dirty ? '点击「确认并生效」后立即生效；自检只是可选提示。'
+      const stageBadge = unsaved ? '待保存' : appliedCurrent ? '已生效' : '待生效'
+      const stageTone = unsaved || !appliedCurrent ? 'warn' : 'ok'
+      const stageLabel = unsaved ? '有未保存的修改' : appliedCurrent ? '当前配置已生效。' : '上次保存未能生效，可重试。'
+      const stageHint = unsaved ? '点击「保存并生效」后立即生效；自检只是可选提示。'
         : appliedCurrent ? '自检只是提示，不影响生效与接任务。'
-        : '再次点击「确认并生效」即可重试；自检只是可选提示。'
+        : '再次点击「保存并生效」即可重试；自检只是可选提示。'
       const lifecycleActions = [
-        h('button', { key: 'confirm', type: 'button', className: 'bp-btn primary', disabled: busy || (!dirty && appliedCurrent), onClick: confirmApply }, busy ? '正在确认…' : '确认并生效'),
-        h('button', { key: 'check', type: 'button', className: 'bp-btn', disabled: busy, onClick: checkNow }, busy ? '正在检查…' : '自检'),
+        h('button', { key: 'confirm', type: 'button', className: 'bp-btn primary', disabled: busy || (!unsaved && appliedCurrent), onClick: confirmApply }, busy ? '正在保存…' : '保存并生效'),
+        h('button', { key: 'check', type: 'button', className: 'bp-btn', disabled: busy || unsaved, title: '保存后可自检；自检只是提示。', onClick: checkNow }, busy ? '正在检查…' : '自检'),
       ]
       const lifecycle = h('div', { className: 'bp-lifecycle', role: 'status' },
         h('div', { className: 'bp-lifecycle-info' },
@@ -1162,7 +1367,7 @@ window.__ModuleLoader__.load({
               h(Badge, { tone: item.blocking ? 'bad' : item.severity === 'info' ? 'info' : 'warn' }, item.code),
               h('span', { style: { fontSize: '13px' } }, item.message),
             )),
-            h('p', { className: 'bp-hint' }, '检查时间 ' + fmtTime(checkInfo.check.checkedAt) + (checkFresh ? '' : '；此后设置已变更，需要重新自检。')),
+            h('p', { className: 'bp-hint' }, '检查时间 ' + fmtTime(checkInfo.check.checkedAt) + (checkFresh && !unsaved ? '' : '；此后设置已变更，需要重新自检。')),
             h('p', { className: 'bp-hint' }, '自检是可选操作，结果只是提示，不影响生效配置或接收任务。'),
           ) : h('p', { className: 'bp-hint', style: { margin: 0 } }, '尚未自检。自检是可选操作，结果只作为提示。'),
         ),
@@ -1185,7 +1390,7 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'bp-mono', style: { flex: '1 1 220px', wordBreak: 'break-all' } }, url),
                       h('button', { type: 'button', className: 'bp-btn sm', onClick: () => copyToClipboard(url, '节点地址已复制。').catch(error => setError(error.message)) }, '复制地址'),
                     ))
-                  : h('span', { className: 'bp-hint', style: { margin: 0 } }, '监听未运行，应用后显示。'),
+                  : h('span', { className: 'bp-hint', style: { margin: 0 } }, '监听未运行，保存后显示。'),
               ),
             ),
           ),
@@ -1324,6 +1529,8 @@ window.__ModuleLoader__.load({
                 const type = view.resourceTypes[resource.kind] || { actions: [], label: resource.kind }
                 const appliedResource = view.applied?.resources?.find(item => item.id === resource.id)
                 const checked = view.appliedCheck?.resources?.[resource.id]
+                const secretState = authSecretState(draft, resource.id)
+                const resourceDirty = !appliedResource || JSON.stringify(resource) !== JSON.stringify(appliedResource) || Boolean((secrets[resource.id] || '').trim())
                 const expanded = expandedResources[resource.id] === true
                 return h('div', { key: resource.id, className: 'bp-resource-item' },
                   h('div', { className: 'bp-resource-summary' },
@@ -1333,7 +1540,9 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'bp-hint' }, type.label || resource.kind),
                     ),
                     h('div', { className: 'bp-row' },
-                      checked ? h(Badge, { tone: checked.status === 'ok' ? 'ok' : 'bad' }, checked.status === 'ok' ? '资源检查通过' : '资源不可用') : h(Badge, { tone: 'warn' }, '尚未检查'),
+                      !appliedResource ? h(Badge, { tone: 'warn' }, '尚未保存')
+                        : resourceDirty ? h(Badge, { tone: 'warn' }, '保存后可检查资源')
+                        : checked ? h(Badge, { tone: checked.status === 'ok' ? 'ok' : 'bad' }, checked.status === 'ok' ? '资源检查通过' : '资源不可用') : h(Badge, { tone: 'warn' }, '尚未检查'),
                       h('button', { type: 'button', className: 'bp-btn sm danger', onClick: () => removeResource(resource.id) }, '移除'),
                     ),
                   ),
@@ -1341,32 +1550,40 @@ window.__ModuleLoader__.load({
                     h(Field, { label: '名称' }, h(TextInput, { value: resource.name, onChange: value => change(next => { next.resources.find(item => item.id === resource.id).name = value }) })),
                     h(ChoiceSetting, { label: '类型', options: Object.entries(view.resourceTypes).map(([key, item]) => [key, item.label]), value: resource.kind, onChange: value => change(next => { const item = next.resources.find(r => r.id === resource.id); item.kind = value; item.ceiling = [] }) }),
                     h(Field, { label: '地址', hint: type.locator || '资源位置' }, h(TextInput, { value: resource.locator, onChange: value => change(next => { next.resources.find(item => item.id === resource.id).locator = value }) })),
-                    h(ChoiceSetting, { label: '登录方式', options: AUTH_METHOD_OPTIONS, value: resource.auth.method, onChange: value => change(next => { next.resources.find(item => item.id === resource.id).auth.method = value }) }),
+                    h(ChoiceSetting, { label: '登录方式', options: AUTH_METHOD_OPTIONS, value: resource.auth.method, onChange: value => { change(next => { const item = next.resources.find(r => r.id === resource.id); item.auth.method = value; item.auth.username = '' }); setSecrets(current => ({ ...current, [resource.id]: '' })) } }),
+                    resource.kind !== 'local' ? h('p', { className: 'bp-hint', style: { margin: '6px 0 0' } },
+                      resource.auth.method === 'none'
+                        ? (resource.kind === 'git' ? '私有 Git 仓库需要登录时，请选择访问令牌或用户名与口令并填写凭据。' : '需要登录时，请选择用户名与口令并填写凭据。')
+                        : (resource.kind === 'git' ? 'Git 凭据需有仓库读取权限；切换登录方式后需重新填写凭据与用户名。' : '登录凭据需有访问权限；切换登录方式后需重新填写凭据与用户名。'),
+                    ) : null,
                     resource.auth.method === 'basic' ? h(Field, { label: '用户名' }, h(TextInput, { value: resource.auth.username || '', onChange: value => change(next => { next.resources.find(item => item.id === resource.id).auth.username = value }) })) : null,
-                    resource.auth.method !== 'none' && appliedResource
+                    resource.auth.method !== 'none' && secretState.saved
                       ? h(Field, { label: '登录凭据', hint: '凭据仅提交给 DSH，不回显。' },
-                          h('input', { key: 'secret', className: 'bp-input', style: { flex: '1 1 160px', width: 'auto' }, type: 'password', autoComplete: 'new-password', placeholder: '输入凭据', value: secrets[resource.id] || '', onChange: e => setSecrets(current => ({ ...current, [resource.id]: e.target.value })) }),
-                          h('button', { key: 'save', type: 'button', className: 'bp-btn', disabled: busy || !(secrets[resource.id] || '').trim(), onClick: () => saveSecret(resource, secrets[resource.id]) }, '保存'),
-                          h('button', { key: 'clear', type: 'button', className: 'bp-btn danger', disabled: busy, onClick: () => removeSecret(resource) }, '清除'),
+                          h('div', { className: 'bp-row' },
+                            h('input', { key: 'secret', className: 'bp-input', style: { flex: '1 1 160px', width: 'auto' }, type: 'password', autoComplete: 'new-password', placeholder: '已保存，留空保持不变', value: secrets[resource.id] || '', onChange: e => setSecrets(current => ({ ...current, [resource.id]: e.target.value })) }),
+                            h(Badge, { tone: 'ok' }, '凭据已保存'),
+                          ),
                         )
-                      : resource.auth.method !== 'none' ? h('p', { className: 'bp-hint bp-line', style: { margin: '10px 0 0' } }, '应用后可保存凭据。') : null,
+                      : resource.auth.method !== 'none' ? h(Field, { label: '登录凭据', hint: '随保存写入，必填。' },
+                          h('input', { key: 'secret', className: 'bp-input', style: { flex: '1 1 160px', width: 'auto' }, type: 'password', autoComplete: 'new-password', placeholder: '输入凭据', value: secrets[resource.id] || '', onChange: e => setSecrets(current => ({ ...current, [resource.id]: e.target.value })) }),
+                        ) : null,
                     h(Field, { label: '节点最多允许', hint: '工作流只能收窄。' },
                       type.actions.map(action => h('label', { key: action, className: 'bp-check', style: { marginRight: '12px' } },
                         h('input', { type: 'checkbox', checked: resource.ceiling.some(item => item.action === action), onChange: e => toggleGrant(resource, action, e.target.checked) }), view.actions[action]?.label || action,
                       )),
                     ),
                     h('div', { className: 'bp-row', style: { marginTop: '10px' } },
-                      appliedResource ? h('button', { type: 'button', className: 'bp-btn sm', disabled: busy, onClick: () => checkForResource(resource.id) }, '检查资源') : h('span', { className: 'bp-hint' }, '应用后可单独检查资源。'),
-                      checked?.message ? h('span', { className: 'bp-hint' }, checked.message) : null,
+                      h('button', { type: 'button', className: 'bp-btn sm', disabled: busy || !appliedResource || resourceDirty, onClick: () => checkForResource(resource.id) }, '检查资源'),
+                      !appliedResource || resourceDirty ? h('span', { className: 'bp-hint' }, '保存后可检查资源。') : checked?.message ? h('span', { className: 'bp-hint' }, checked.message) : null,
                     ),
-                    checked?.verification ? h(ResourceVerification, { verification: checked.verification, actions: view.actions }) : null,
+                    !resourceDirty && checked?.verification ? h(ResourceVerification, { verification: checked.verification, actions: view.actions }) : null,
                   ) : null,
                 )
               })),
         ),
       )
       return h('div', { className: 'bp-node' },
-        h(PageHeader, { title: '节点配置', subtitle: '确认后立即生效；自检只是提示。' },
+        h(PageHeader, { title: '节点配置', subtitle: '保存后立即生效；自检只是提示。' },
           h('button', { type: 'button', className: 'bp-btn', disabled: busy, onClick: load }, '重新读取'),
         ),
         lifecycle,
@@ -1420,18 +1637,23 @@ window.__ModuleLoader__.load({
           setData(workflows); setNode(nodeView)
           const target = preferId || selectedId
           const record = workflows.workflows.find(item => item.id === target)
-          if (record) { setSelectedId(record.id); setEditor(clone(record.draft)); setAccessNodeText((record.draft.access?.nodeIds || []).join('\n')) }
+          if (record) { setSelectedId(record.id); setEditor(editableDraft(record.draft)); setAccessNodeText((record.draft.access?.nodeIds || []).join('\n')) }
         } catch (error) { setError(error.message) }
       }, [selectedId])
       useEffect(() => { load() }, [])
-      const blankDraft = () => ({ name: '', description: '', resources: [], permissions: [], access: { scope: 'owner', nodeIds: [] }, flow: blankFlowNode() })
-      const choose = record => { setSelectedId(record.id); setEditor(clone(record.draft)); setAccessNodeText((record.draft.access?.nodeIds || []).join('\n')); setCreateMode('manual'); setShowRun(false) }
+      const blankDraft = () => ({ name: '', description: '', resources: [], permissions: [], access: { scope: 'owner', nodeIds: [] }, flow: blankFlowNode(), taskPromptTemplate: { prompt: '', inputs: [] } })
+      const editableDraft = draft => { const next = clone(draft || blankDraft()); next.taskPromptTemplate = templateEditorDraft(next.taskPromptTemplate); return next }
+      const changeTemplate = mutate => change(next => { const current = templateEditorDraft(next.taskPromptTemplate); mutate(current); next.taskPromptTemplate = current })
+      const addTemplateInput = () => changeTemplate(next => { if (next.inputs.length < TASK_TEMPLATE_INPUT_LIMIT) next.inputs.push({ label: '', hint: '', defaultValue: '', required: false }) })
+      const removeTemplateInput = index => changeTemplate(next => { next.inputs.splice(index, 1) })
+      const clearTaskTemplate = () => change(next => { next.taskPromptTemplate = { prompt: '', inputs: [] } })
+      const choose = record => { setSelectedId(record.id); setEditor(editableDraft(record.draft)); setAccessNodeText((record.draft.access?.nodeIds || []).join('\n')); setCreateMode('manual'); setShowRun(false) }
       const startNew = () => { setSelectedId(''); setEditor(blankDraft()); setAccessNodeText(''); setCreateMode('manual'); setAiPrompt(''); setShowRun(false) }
       const goBack = () => { setSelectedId(''); setEditor(null); setAccessNodeText(''); setCreateMode('manual'); setShowRun(false) }
       const change = mutate => setEditor(current => { const next = clone(current); mutate(next); return next })
       const save = async () => {
         const result = await rpc('workflow.save', { workflow: editor, expectedRevision: editor.revision })
-        setSelectedId(result.id); setEditor(clone(result.draft)); setAccessNodeText((result.draft.access?.nodeIds || []).join('\n')); return result
+        setSelectedId(result.id); setEditor(editableDraft(result.draft)); setAccessNodeText((result.draft.access?.nodeIds || []).join('\n')); return result
       }
       const act = async (fn, message) => {
         if (busy) return
@@ -1477,6 +1699,7 @@ window.__ModuleLoader__.load({
       const record = data.workflows.find(item => item.id === selectedId)
       const availableForRun = Boolean(record?.published && record?.availability?.available)
       const creating = Boolean(editor && !editor.id)
+      const templateDraft = templateEditorDraft(editor?.taskPromptTemplate)
       const hasPermission = (resourceId, action) => (editor?.permissions || []).some(item => item.resourceId === resourceId && item.action === action)
       const toggleResource = (id, enabled) => change(next => {
         next.resources = enabled ? [...new Set([...(next.resources || []), id])] : (next.resources || []).filter(item => item !== id)
@@ -1549,6 +1772,28 @@ window.__ModuleLoader__.load({
            h(SectionCard, { title: '基本信息' },
               h(Field, { label: '名称' }, h(TextInput, { value: editor.name, onChange: value => change(next => { next.name = value }) })),
               h(Field, { label: '描述' }, h(TextArea, { value: editor.description, rows: 3, onChange: value => change(next => { next.description = value }) })),
+           ),
+           h(SectionCard, { title: '任务提示词模板', description: '发起任务时带给 AI 的提示。',
+             actions: h('div', { className: 'bp-row' },
+               h('button', { type: 'button', className: 'bp-btn sm', disabled: templateDraft.inputs.length >= TASK_TEMPLATE_INPUT_LIMIT, onClick: addTemplateInput }, '＋ 添加输入项'),
+               templateDraft.prompt || templateDraft.inputs.length ? h('button', { type: 'button', className: 'bp-btn sm ghost', onClick: clearTaskTemplate }, '清空模板') : null,
+             ),
+           },
+             h(Field, { label: '固定提示词', hint: '提交时原样带给 AI。' }, h(TextArea, { value: templateDraft.prompt, rows: 4, placeholder: '写给执行节点的固定要求，例如交付格式与边界。', onChange: value => changeTemplate(next => { next.prompt = value }) })),
+             templateDraft.inputs.length === 0
+               ? h('p', { className: 'bp-hint', style: { margin: 0 } }, '还没有输入项。')
+               : templateDraft.inputs.map((input, index) => h('div', { key: 'wf-template-' + index, className: 'bp-subcard' },
+                   h('div', { className: 'bp-row bp-row-between' },
+                     h('span', { className: 'bp-hint' }, '输入 ' + (index + 1) + ' / ' + TASK_TEMPLATE_INPUT_LIMIT),
+                     h('button', { type: 'button', className: 'bp-btn sm danger', onClick: () => removeTemplateInput(index) }, '删除'),
+                   ),
+                   h(Field, { label: '字段名称', hint: '提示里显示的名称。' }, h(TextInput, { value: input.label, placeholder: '例如：验收标准', onChange: value => changeTemplate(next => { next.inputs[index].label = value }) })),
+                   h(Field, { label: '默认值', hint: '发起时未填写就用它。' }, h(TextInput, { value: input.defaultValue, placeholder: '留空表示没有默认值', onChange: value => changeTemplate(next => { next.inputs[index].defaultValue = value }) })),
+                   h(Field, { label: '填写说明', hint: '只给发起人看。' }, h(TextInput, { value: input.hint, placeholder: '例如：填分支名或版本号', onChange: value => changeTemplate(next => { next.inputs[index].hint = value }) })),
+                   h(Check, { checked: input.required, label: '必填', onChange: value => changeTemplate(next => { next.inputs[index].required = value }) }),
+                 )),
+             h('p', { className: 'bp-hint' }, '模板只辅助发起任务，不参与执行逻辑，最多 ' + TASK_TEMPLATE_INPUT_LIMIT + ' 项。'),
+             h('p', { className: 'bp-hint' }, '必填项没有默认值时，发起人必须填写才能提交。'),
            ),
            h(SectionCard, { title: '调用范围' },
              h(ChoiceSetting, {
@@ -1791,6 +2036,7 @@ window.__ModuleLoader__.load({
       const [workflowId, setWorkflowId] = useState(initialWorkflowId || '')
       const [title, setTitle] = useState('')
       const [description, setDescription] = useState('')
+      const [templateValues, setTemplateValues] = useState([])
       const [busy, setBusy] = useState(false)
       const refresh = useCallback(async () => {
         try {
@@ -1806,17 +2052,28 @@ window.__ModuleLoader__.load({
       }, [initialWorkflowId])
       useEffect(() => { refresh() }, [refresh])
       const record = list.find(item => item.id === workflowId)
+      const publishedTemplate = record?.published?.taskPromptTemplate
+      const template = publishedTemplate && typeof publishedTemplate === 'object' ? publishedTemplate : null
+      const composed = composeTaskDescription(template, templateValues, description)
+      const missingTemplateInput = missingTaskTemplateInput(template, templateValues)
+      const composedError = taskDescriptionLengthError(composed)
+      const canSubmit = !busy && Boolean(record) && Boolean(title.trim()) && Boolean(composed.trim()) && !missingTemplateInput && !composedError
+      const setTemplateValue = (index, value) => setTemplateValues(current => { const next = [...current]; next[index] = value; return next })
+      useEffect(() => { setTemplateValues(current => current.length ? [] : current) }, [workflowId])
       const submit = async () => {
         if (!record || busy) return
+        if (missingTemplateInput) { setError('必填输入「' + missingTemplateInput + '」还没有值。'); return }
+        if (composedError) { setError(composedError); return }
+        if (!composed.trim()) { setError('请填写任务描述。'); return }
         setError(''); setBusy(true)
         try {
-          const payload = { title, description }
+          const payload = { title, description: composed }
           const workflowName = String(record.published?.name || '').trim()
           if (workflowName) payload.workflowName = workflowName
           if (localNodeId) payload.targetNodeId = localNodeId
           const task = await rpc('node.task.submit', payload)
           notify('任务已提交：' + task.taskId + '。')
-          setTitle(''); setDescription('')
+          setTitle(''); setDescription(''); setTemplateValues([])
         } catch (error) { setError(error.message) } finally { setBusy(false) }
       }
       return h(SectionCard, {
@@ -1828,8 +2085,10 @@ window.__ModuleLoader__.load({
           : h('div', null,
               h(Field, { label: '工作流', hint: '仅列出已发布版本；固定所选修订。' }, h('select', { className: 'bp-select', value: workflowId, onChange: e => setWorkflowId(e.target.value) }, list.map(item => h('option', { key: item.id, value: item.id }, item.published.name + ' · 修订 ' + item.published.revision)))),
               h(Field, { label: '任务名称' }, h(TextInput, { value: title, onChange: setTitle, placeholder: '例如：检查源码' })),
-              h(Field, { label: '任务描述', hint: '描述目标、范围与交付物。' }, h(TextArea, { value: description, rows: 3, onChange: setDescription })),
-              h('div', { className: 'bp-actions bp-actions-right' }, h('button', { type: 'button', className: 'bp-btn primary', disabled: busy || !record || !title.trim() || !description.trim(), onClick: submit }, busy ? '正在提交…' : '提交任务')),
+              template ? h(TaskTemplateFields, { template, values: templateValues, onChangeValue: setTemplateValue }) : null,
+              h(Field, { label: '任务描述', hint: template ? '可留空，由模板项组成。' : '描述目标、范围与交付物。' }, h(TextArea, { value: description, rows: 3, placeholder: template ? '补充说明（可留空）' : '写下要完成的事情', onChange: setDescription })),
+              composedError ? h('div', { className: 'bp-banner err inline' }, composedError) : null,
+              h('div', { className: 'bp-actions bp-actions-right' }, h('button', { type: 'button', className: 'bp-btn primary', disabled: !canSubmit, onClick: submit }, busy ? '正在提交…' : '提交任务')),
             ),
       )
     }

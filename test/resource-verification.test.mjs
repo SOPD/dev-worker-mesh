@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NodeConfiguration } from '../lib/node-configuration.mjs'
-import { VERIFIABLE_WRITE_ACTIONS, needsWriteVerification, runCommand, verifiableWriteActions } from '../lib/resource-verification.mjs'
+import { VERIFIABLE_WRITE_ACTIONS, gitAuthEnv, needsWriteVerification, runCommand, verifiableWriteActions } from '../lib/resource-verification.mjs'
 
 function memorySecrets() {
   const values = new Map()
@@ -448,4 +448,61 @@ test('工作流自检刷新后 resourceWarnings 含写入验证失败提示且�
   assert.ok(checked.resourceWarnings.some(item => item.code === 'WRITE_VERIFICATION_FAILED' && item.resourceId === 'git-src'))
   const appliedCheck = config.checkState(config.state.node.applied.revision)
   assert.equal(appliedCheck.items.filter(item => item.code === 'WRITE_VERIFICATION_FAILED').length, 1)
+})
+
+test('gitAuthEnv 只为登录方式携带 Basic 请求头，无需登录不带 GIT_CONFIG_*', () => {
+  const basic = gitAuthEnv({ auth: { method: 'basic', username: 'alice' } }, 'pw')
+  assert.equal(basic.GIT_CONFIG_COUNT, '1')
+  assert.equal(basic.GIT_CONFIG_KEY_0, 'http.extraHeader')
+  assert.equal(basic.GIT_CONFIG_VALUE_0, `Authorization: Basic ${Buffer.from('alice:pw').toString('base64')}`)
+  const token = gitAuthEnv({ auth: { method: 'token', username: '' } }, 'tk')
+  assert.equal(token.GIT_CONFIG_VALUE_0, `Authorization: Basic ${Buffer.from('oauth2:tk').toString('base64')}`)
+  assert.deepEqual(gitAuthEnv({ auth: { method: 'none' } }, ''), {})
+})
+
+test('资源检查以 extraHeader 携带凭据，无需登录检查的 env 不含 GIT_CONFIG_*', async t => {
+  const calls = []
+  const { config, secrets } = await makeConfig(t, { extra: { commandRunner: async (cmd, args, opts) => { calls.push({ cmd, args, env: opts?.env || {} }); return { ok: true, stdout: '', stderr: '' } } } })
+  await saveResources(config, [
+    gitResource({ id: 'git-auth-env', locator: 'https://example.com/env.git', auth: { method: 'basic', username: 'bob' }, ceiling: [readGrant] }),
+    gitResource({ id: 'git-open-env', locator: 'https://example.com/open.git', ceiling: [readGrant] }),
+  ])
+  secrets.values.set('node-resource-git-auth-env', 'env-secret-42')
+  const check = await config.checkNode()
+  assert.equal(check.resources['git-auth-env'].status, 'ok')
+  assert.equal(check.resources['git-open-env'].status, 'ok')
+  const authCall = calls.find(call => call.args.includes('https://example.com/env.git'))
+  assert.equal(authCall.env.GIT_CONFIG_COUNT, '1')
+  assert.equal(authCall.env.GIT_CONFIG_KEY_0, 'http.extraHeader')
+  assert.equal(authCall.env.GIT_CONFIG_VALUE_0, `Authorization: Basic ${Buffer.from('bob:env-secret-42').toString('base64')}`)
+  const openCall = calls.find(call => call.args.includes('https://example.com/open.git'))
+  assert.equal(Object.keys(openCall.env).some(key => key.startsWith('GIT_CONFIG_')), false, '无需登录检查不携带 GIT_CONFIG 凭据')
+})
+
+test('Git 检查失败三分支：无需登录提示配置凭据、带凭据提示重新保存、其他失败脱敏只留首行', async t => {
+  const authFailing = await makeConfig(t, { extra: { commandRunner: async () => ({ ok: false, code: 128, stdout: '', stderr: "fatal: Authentication failed for 'https://example.com/x.git/'" }) } })
+  await saveResources(authFailing.config, [gitResource({ id: 'git-none-auth', locator: 'https://example.com/x.git', ceiling: [readGrant] })])
+  const noneCheck = await authFailing.config.checkNode()
+  const noneMessage = noneCheck.resources['git-none-auth'].message
+  assert.equal(noneCheck.resources['git-none-auth'].status, 'blocked')
+  assert.match(noneMessage, /要求登录/)
+  assert.match(noneMessage, /当前登录方式为“无需登录”/)
+  assert.match(noneMessage, /本次检查未携带资源凭据/)
+  assert.match(noneMessage, /访问令牌或用户名与口令/)
+  assert.match(noneMessage, /填写凭据并保存后重新检查/)
+  assert.equal(/已保存的登录凭据/.test(noneMessage), false, '无需登录文案不声称已保存凭据被拒')
+  const rejected = await makeConfig(t, { extra: { commandRunner: async () => ({ ok: false, code: 128, stdout: '', stderr: 'remote: HTTP Basic: Access denied Authentication failed' }) } })
+  await saveResources(rejected.config, [gitResource({ id: 'git-auth-reject', locator: 'https://example.com/x.git', auth: { method: 'token' }, ceiling: [readGrant] })])
+  rejected.secrets.values.set('node-resource-git-auth-reject', 'rejected-secret')
+  const rejectMessage = (await rejected.config.checkNode()).resources['git-auth-reject'].message
+  assert.match(rejectMessage, /仓库拒绝了已保存的登录凭据，或该身份不能读取仓库/)
+  assert.match(rejectMessage, /确认凭据权限后重新保存凭据并重新检查/)
+  const leakSecret = 'leaky-token-77ab'
+  const broken = await makeConfig(t, { extra: { commandRunner: async () => ({ ok: false, code: 128, stdout: '', stderr: `fatal: unable to access https://example.com: ${leakSecret} appears here\nsecond line must not show` }) } })
+  await saveResources(broken.config, [gitResource({ id: 'git-broken-msg', locator: 'https://example.com/y.git', auth: { method: 'token' }, ceiling: [readGrant] })])
+  broken.secrets.values.set('node-resource-git-broken-msg', leakSecret)
+  const brokenMessage = (await broken.config.checkNode()).resources['git-broken-msg'].message
+  assert.match(brokenMessage, /^Git 读取失败：fatal: unable to access https:\/\/example\.com: \[已隐藏凭据\] appears here$/)
+  assert.equal(brokenMessage.includes(leakSecret), false)
+  assert.equal(brokenMessage.includes('second line'), false, '只保留首行')
 })
